@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   退去処理フォーム — シェアハウス管理システム
+   GET  /tenants/{tenant_id}/move-out
+   POST /tenants/{tenant_id}/move-out
+   テンプレートデータ:
+     tenant  : 住人オブジェクト
+     lease   : 現在の契約オブジェクト
+     room    : 現在の部屋オブジェクト
+     errors  : バリデーションエラー
+     today   : 今日の日付
+   ==================================================================== #}
+
+{% block title %}退去処理 — {{ tenant.full_name }} | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="bi bi-door-open me-2 text-warning"></i>退去処理
+    </h1>
+    <p class="page-subtitle mb-0">{{ tenant.full_name }}（{{ tenant.full_name_kana }}）</p>
+  </div>
+  <a href="/tenants/{{ tenant.id }}" class="btn btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>住人詳細に戻る
+  </a>
+</div>
+
+<div class="row justify-content-center">
+  <div class="col-lg-8 col-xl-7">
+
+    {# ---- 現在の契約情報 ---- #}
+    <div class="card mb-3">
+      <div class="card-header">
+        <span class="card-title"><i class="bi bi-info-circle text-info me-2"></i>現在の契約情報</span>
+      </div>
+      <div class="card-body">
+        <div class="row g-2">
+          <div class="col-6 col-md-3">
+            <div class="kpi-label">物件</div>
+            <div class="fw-semibold small">{{ room.property.name if room.property else '—' }}</div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="kpi-label">部屋番号</div>
+            <div class="fw-semibold small">{{ room.room_number }}号室</div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="kpi-label">入居日</div>
+            <div class="fw-semibold small">{{ lease.move_in_date }}</div>
+          </div>
+          <div class="col-6 col-md-3">
+            <div class="kpi-label">月額家賃</div>
+            <div class="fw-semibold small">¥{{ "{:,.0f}".format(lease.monthly_rent) }}</div>
+          </div>
+          {% if lease.deposit %}
+          <div class="col-6 col-md-3">
+            <div class="kpi-label">敷金</div>
+            <div class="fw-semibold small">¥{{ "{:,.0f}".format(lease.deposit) }}</div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    {# ---- 退去フォーム ---- #}
+    <div class="card">
+      <div class="card-header bg-warning-subtle">
+        <span class="card-title">
+          <i class="bi bi-exclamation-triangle text-warning me-2"></i>退去手続き入力
+        </span>
+      </div>
+      <div class="card-body p-4">
+
+        {# バリデーションエラー #}
+        {% if errors %}
+        <div class="alert alert-danger py-2 small" role="alert">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          <ul class="mb-0 mt-1 ps-3">
+            {% for field, msg in errors.items() %}
+            <li>{{ msg }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        <div class="alert alert-warning py-2 small" role="alert">
+          <i class="bi bi-exclamation-circle me-1"></i>
+          <strong>注意:</strong> 退去処理を実行すると、以下の処理が行われます:
+          <ul class="mb-0 mt-1">
+            <li>契約を終了（is_active = false）</li>
+            <li>部屋ステータスを「空室」に変更</li>
+            <li>住人ステータスを「退去済み」に変更</li>
+            <li>退去月の家賃を日割り再計算</li>
+          </ul>
+        </div>
+
+        <form method="POST" action="/tenants/{{ tenant.id }}/move-out"
+              novalidate id="moveOutForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+          <div class="row g-3">
+
+            {# 退去日 #}
+            <div class="col-12 col-md-6">
+              <label for="move_out_date" class="form-label">
+                退去日 <span class="required-mark">*</span>
+              </label>
+              <input type="date" id="move_out_date" name="move_out_date"
+                     class="form-control {% if errors.move_out_date %}is-invalid{% endif %}"
+                     value="{{ today }}" required
+                     min="{{ lease.move_in_date }}">
+              {% if errors.move_out_date %}
+              <div class="invalid-feedback">{{ errors.move_out_date }}</div>
+              {% endif %}
+              <div class="form-text">入居日（{{ lease.move_in_date }}）以降の日付を指定してください。</div>
+            </div>
+
+            {# 敷金返還額 #}
+            <div class="col-12 col-md-6">
+              <label for="deposit_returned" class="form-label">敷金返還額</label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="deposit_returned" name="deposit_returned"
+                       class="form-control"
+                       value="{{ lease.deposit | int if lease.deposit else 0 }}"
+                       min="0" step="1">
+              </div>
+            </div>
+
+            {# 敷金差引額 #}
+            <div class="col-12 col-md-6">
+              <label for="deposit_deduction" class="form-label">敷金差引額</label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="deposit_deduction" name="deposit_deduction"
+                       class="form-control"
+                       value="0" min="0" step="1">
+              </div>
+            </div>
+
+            {# 差引理由 #}
+            <div class="col-12 col-md-6">
+              <label for="deposit_deduction_reason" class="form-label">
+                差引理由
+                <span class="text-muted small">（差引額 > 0 の場合は必須）</span>
+              </label>
+              <input type="text" id="deposit_deduction_reason" name="deposit_deduction_reason"
+                     class="form-control {% if errors.deposit_deduction_reason %}is-invalid{% endif %}"
+                     maxlength="500" placeholder="例: 原状回復費用">
+              {% if errors.deposit_deduction_reason %}
+              <div class="invalid-feedback">{{ errors.deposit_deduction_reason }}</div>
+              {% endif %}
+            </div>
+
+          </div>
+
+          {# 送信ボタン #}
+          <div class="d-flex gap-3 justify-content-end mt-4 pt-3 border-top">
+            <a href="/tenants/{{ tenant.id }}" class="btn btn-secondary">
+              <i class="bi bi-x-circle me-1"></i>キャンセル
+            </a>
+            <button type="submit" class="btn btn-warning" id="moveOutSubmitBtn"
+                    onclick="return confirm('退去処理を実行します。この操作は取り消せません。よろしいですか？')">
+              <i class="bi bi-door-open me-1"></i>退去処理を実行
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+{% endblock %}

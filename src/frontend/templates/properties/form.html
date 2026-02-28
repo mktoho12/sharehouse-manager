@@ -1,0 +1,341 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   物件登録・編集フォーム — シェアハウス管理システム
+   GET  /properties/new          (mode="new")
+   GET  /properties/{id}/edit    (mode="edit")
+   テンプレートデータ:
+     mode         : "new" / "edit"
+     property     : 物件オブジェクト（edit 時）
+     errors       : バリデーションエラー
+     form_data    : POST バリデーション失敗時のフォームデータ
+   ==================================================================== #}
+
+{% block title %}
+  {% if mode == 'edit' %}物件編集{% else %}物件登録{% endif %} | シェアハウス管理
+{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="bi bi-{% if property %}pencil-square{% else %}building-add{% endif %} me-2 text-primary"></i>
+      {% if property %}物件情報を編集{% else %}新規物件を登録{% endif %}
+    </h1>
+  </div>
+  <a href="/properties{% if property %}/{{ property.id }}{% endif %}"
+     class="btn btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>戻る
+  </a>
+</div>
+
+<div class="row justify-content-center">
+  <div class="col-lg-9 col-xl-8">
+    <div class="card">
+      <div class="card-body p-4">
+
+        <form method="POST"
+              action="{% if property %}/properties/{{ property.id }}/edit{% else %}/properties{% endif %}"
+              novalidate
+              id="propertyForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+          {# ---- 基本情報 ---- #}
+          <div class="form-section-title">
+            <i class="bi bi-tag me-1"></i>基本情報
+          </div>
+
+          <div class="row g-3">
+
+            {# 物件名 #}
+            <div class="col-12">
+              <label for="name" class="form-label">
+                物件名 <span class="required-mark">*</span>
+              </label>
+              <input type="text" id="name" name="name"
+                     class="form-control {% if errors.name %}is-invalid{% endif %}"
+                     value="{{ property.name if property else (form_data.name | default('')) }}"
+                     required maxlength="100"
+                     placeholder="例: シェアハウス渋谷">
+              {% if errors.name %}
+              <div class="invalid-feedback">{{ errors.name }}</div>
+              {% endif %}
+            </div>
+
+            {# 所在地 #}
+            <div class="col-12">
+              <label for="address" class="form-label">
+                所在地 <span class="required-mark">*</span>
+              </label>
+              <input type="text" id="address" name="address"
+                     class="form-control {% if errors.address %}is-invalid{% endif %}"
+                     value="{{ property.address if property else (form_data.address | default('')) }}"
+                     required maxlength="500"
+                     placeholder="例: 東京都渋谷区道玄坂1-1-1">
+              {% if errors.address %}
+              <div class="invalid-feedback">{{ errors.address }}</div>
+              {% endif %}
+            </div>
+
+            {# 物件種別 #}
+            <div class="col-12 col-md-6">
+              <label for="property_type" class="form-label">
+                物件種別 <span class="required-mark">*</span>
+              </label>
+              <select id="property_type" name="property_type"
+                      class="form-select {% if errors.property_type %}is-invalid{% endif %}"
+                      required onchange="togglePropertyTypeFields()">
+                <option value="">-- 選択してください --</option>
+                <option value="owned"
+                  {% if (property and property.property_type == 'owned') or (form_data is defined and form_data.property_type == 'owned') %}selected{% endif %}>
+                  購入物件
+                </option>
+                <option value="leased"
+                  {% if (property and property.property_type == 'leased') or (form_data is defined and form_data.property_type == 'leased') %}selected{% endif %}>
+                  賃貸転貸
+                </option>
+              </select>
+              {% if errors.property_type %}
+              <div class="invalid-feedback">{{ errors.property_type }}</div>
+              {% endif %}
+            </div>
+
+            {# 構造 #}
+            <div class="col-12 col-md-6">
+              <label for="structure" class="form-label">建物構造</label>
+              <select id="structure" name="structure" class="form-select"
+                      onchange="fetchUsefulLife()">
+                <option value="">-- 選択 --</option>
+                {% for val, label in [('wood','木造（22年）'),('light_steel','軽量鉄骨造（27年）'),('steel','重量鉄骨造（34年）'),('rc','鉄筋コンクリート造（47年）'),('src','鉄骨鉄筋コンクリート造（47年）')] %}
+                <option value="{{ val }}"
+                  {% if (property and property.structure == val) or (form_data is defined and form_data.structure == val) %}selected{% endif %}>
+                  {{ label }}
+                </option>
+                {% endfor %}
+              </select>
+            </div>
+
+            {# 建築年 #}
+            <div class="col-12 col-md-6">
+              <label for="built_year" class="form-label">建築年</label>
+              <div class="input-group">
+                <input type="number" id="built_year" name="built_year"
+                       class="form-control"
+                       value="{{ property.built_year if property else (form_data.built_year | default('')) if form_data is defined else '' }}"
+                       min="1900" max="{{ current_year }}" placeholder="{{ current_year - 20 }}">
+                <span class="input-group-text">年</span>
+              </div>
+            </div>
+
+            {# 延床面積 #}
+            <div class="col-12 col-md-6">
+              <label for="total_floor_area" class="form-label">延床面積</label>
+              <div class="input-group">
+                <input type="number" id="total_floor_area" name="total_floor_area"
+                       class="form-control"
+                       value="{{ property.total_floor_area if property else (form_data.total_floor_area | default('')) if form_data is defined else '' }}"
+                       min="0.01" step="0.01" placeholder="例: 120.50">
+                <span class="input-group-text">m²</span>
+              </div>
+            </div>
+
+          </div>
+
+          {# ---- 購入物件専用 ---- #}
+          <div id="ownedFields" style="display:none;">
+            <div class="form-section-title">
+              <i class="bi bi-house-check me-1"></i>購入物件情報（定額法 減価償却）
+            </div>
+            <div class="row g-3">
+              <div class="col-12 col-md-6">
+                <label for="purchase_price" class="form-label">
+                  取得価格（建物＋土地） <span class="required-mark owned-required">*</span>
+                </label>
+                <div class="input-group">
+                  <span class="input-group-text">¥</span>
+                  <input type="number" id="purchase_price" name="purchase_price"
+                         class="form-control {% if errors.purchase_price %}is-invalid{% endif %}"
+                         value="{{ property.purchase_price if property else (form_data.purchase_price | default('')) if form_data is defined else '' }}"
+                         min="1" step="1" placeholder="例: 30000000">
+                </div>
+                {% if errors.purchase_price %}
+                <div class="invalid-feedback d-block">{{ errors.purchase_price }}</div>
+                {% endif %}
+              </div>
+              <div class="col-12 col-md-6">
+                <label for="land_price" class="form-label">うち土地代</label>
+                <div class="input-group">
+                  <span class="input-group-text">¥</span>
+                  <input type="number" id="land_price" name="land_price"
+                         class="form-control"
+                         value="{{ property.land_price if property else (form_data.land_price | default('')) if form_data is defined else '' }}"
+                         min="0" step="1" placeholder="例: 10000000">
+                </div>
+                <div class="form-text">建物代 = 取得価格 - 土地代（減価償却の計算基礎）</div>
+              </div>
+              <div class="col-12 col-md-6">
+                <label for="purchase_date" class="form-label">
+                  取得日 <span class="required-mark owned-required">*</span>
+                </label>
+                <input type="date" id="purchase_date" name="purchase_date"
+                       class="form-control {% if errors.purchase_date %}is-invalid{% endif %}"
+                       value="{{ property.purchase_date if property else (form_data.purchase_date | default('')) if form_data is defined else '' }}">
+                {% if errors.purchase_date %}
+                <div class="invalid-feedback">{{ errors.purchase_date }}</div>
+                {% endif %}
+              </div>
+              <div class="col-12 col-md-6">
+                <label for="useful_life_years" class="form-label">
+                  法定耐用年数 <span class="required-mark owned-required">*</span>
+                </label>
+                <div class="input-group">
+                  <input type="number" id="useful_life_years" name="useful_life_years"
+                         class="form-control {% if errors.useful_life_years %}is-invalid{% endif %}"
+                         value="{{ property.useful_life_years if property else (form_data.useful_life_years | default('')) if form_data is defined else '' }}"
+                         min="1" max="100" placeholder="構造選択で自動入力">
+                  <span class="input-group-text">年</span>
+                </div>
+                <div class="form-text">構造選択で自動入力（所得税法施行令別表第一）</div>
+                {% if errors.useful_life_years %}
+                <div class="invalid-feedback d-block">{{ errors.useful_life_years }}</div>
+                {% endif %}
+              </div>
+            </div>
+          </div>
+
+          {# ---- 賃貸転貸専用 ---- #}
+          <div id="leasedFields" style="display:none;">
+            <div class="form-section-title">
+              <i class="bi bi-arrow-repeat me-1"></i>賃貸物件情報（転貸）
+            </div>
+            <div class="row g-3">
+              <div class="col-12 col-md-6">
+                <label for="monthly_rent_cost" class="form-label">
+                  支払い家賃（月額） <span class="required-mark leased-required">*</span>
+                </label>
+                <div class="input-group">
+                  <span class="input-group-text">¥</span>
+                  <input type="number" id="monthly_rent_cost" name="monthly_rent_cost"
+                         class="form-control {% if errors.monthly_rent_cost %}is-invalid{% endif %}"
+                         value="{{ property.monthly_rent_cost if property else (form_data.monthly_rent_cost | default('')) if form_data is defined else '' }}"
+                         min="1" step="1" placeholder="例: 150000">
+                </div>
+                {% if errors.monthly_rent_cost %}
+                <div class="invalid-feedback d-block">{{ errors.monthly_rent_cost }}</div>
+                {% endif %}
+              </div>
+              <div class="col-12 col-md-6">
+                <label for="lease_start_date" class="form-label">
+                  賃貸借開始日 <span class="required-mark leased-required">*</span>
+                </label>
+                <input type="date" id="lease_start_date" name="lease_start_date"
+                       class="form-control {% if errors.lease_start_date %}is-invalid{% endif %}"
+                       value="{{ property.lease_start_date if property else (form_data.lease_start_date | default('')) if form_data is defined else '' }}">
+                {% if errors.lease_start_date %}
+                <div class="invalid-feedback">{{ errors.lease_start_date }}</div>
+                {% endif %}
+              </div>
+              <div class="col-12 col-md-6">
+                <label for="lease_end_date" class="form-label">賃貸借終了日</label>
+                <input type="date" id="lease_end_date" name="lease_end_date"
+                       class="form-control"
+                       value="{{ property.lease_end_date if property else (form_data.lease_end_date | default('')) if form_data is defined else '' }}">
+              </div>
+            </div>
+          </div>
+
+          {# ---- 共通: ランニングコスト ---- #}
+          <div class="form-section-title">
+            <i class="bi bi-receipt me-1"></i>ランニングコスト
+          </div>
+          <div class="row g-3">
+            <div class="col-12 col-md-6">
+              <label for="fixed_asset_tax_annual" class="form-label">固定資産税（年額）</label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="fixed_asset_tax_annual" name="fixed_asset_tax_annual"
+                       class="form-control"
+                       value="{{ property.fixed_asset_tax_annual if property else (form_data.fixed_asset_tax_annual | default('')) if form_data is defined else '' }}"
+                       min="0" step="1" placeholder="例: 120000">
+              </div>
+            </div>
+            <div class="col-12">
+              <label for="memo" class="form-label">メモ</label>
+              <textarea id="memo" name="memo" class="form-control" rows="3"
+                        placeholder="管理メモ・特記事項" maxlength="2000">{{ property.memo if property else (form_data.memo | default('')) if form_data is defined else '' }}</textarea>
+            </div>
+          </div>
+
+          {# 送信ボタン #}
+          <div class="d-flex gap-3 justify-content-end mt-4 pt-3 border-top">
+            <a href="/properties{% if property %}/{{ property.id }}{% endif %}"
+               class="btn btn-secondary">
+              <i class="bi bi-x-circle me-1"></i>キャンセル
+            </a>
+            <button type="submit" class="btn btn-primary" id="propSubmitBtn">
+              <i class="bi bi-{% if property %}save{% else %}plus-circle{% endif %} me-1"></i>
+              {% if property %}変更を保存{% else %}物件を登録{% endif %}
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  'use strict';
+
+  const USEFUL_LIFE = { wood: 22, light_steel: 27, steel: 34, rc: 47, src: 47 };
+
+  function togglePropertyTypeFields() {
+    const sel = document.getElementById('property_type');
+    if (!sel) return;
+    const val = sel.value;
+    const ownedDiv = document.getElementById('ownedFields');
+    const leasedDiv = document.getElementById('leasedFields');
+    if (ownedDiv)  ownedDiv.style.display  = (val === 'owned')  ? '' : 'none';
+    if (leasedDiv) leasedDiv.style.display = (val === 'leased') ? '' : 'none';
+  }
+
+  window.togglePropertyTypeFields = togglePropertyTypeFields;
+  document.addEventListener('DOMContentLoaded', togglePropertyTypeFields);
+
+  window.fetchUsefulLife = function () {
+    const structure = document.getElementById('structure')?.value;
+    const ulField = document.getElementById('useful_life_years');
+    if (!ulField) return;
+    if (structure && USEFUL_LIFE[structure] && !ulField.value) {
+      ulField.value = USEFUL_LIFE[structure];
+    }
+  };
+
+  const form = document.getElementById('propertyForm');
+  if (form) {
+    form.addEventListener('submit', function (e) {
+      if (!form.checkValidity()) {
+        e.preventDefault();
+        e.stopPropagation();
+        form.classList.add('was-validated');
+        const firstInvalid = form.querySelector(':invalid');
+        if (firstInvalid) {
+          firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          firstInvalid.focus();
+        }
+        return;
+      }
+      const btn = document.getElementById('propSubmitBtn');
+      if (btn) { btn.disabled = true; btn.classList.add('btn-loading'); }
+      form.classList.add('was-validated');
+    });
+  }
+})();
+</script>
+{% endblock %}

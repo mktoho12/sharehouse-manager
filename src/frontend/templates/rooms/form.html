@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   部屋登録・編集フォーム — シェアハウス管理システム
+   GET  /properties/{property_id}/rooms/new  (mode="new")
+   GET  /rooms/{room_id}/edit                (mode="edit")
+   テンプレートデータ:
+     mode             : "new" / "edit"
+     property         : 物件オブジェクト
+     room             : 部屋オブジェクト（edit 時）
+     errors           : バリデーションエラー
+     show_confirm_rent: 家賃変更確認フラグ表示（edit 時）
+   ==================================================================== #}
+
+{% block title %}
+  {% if mode == 'edit' %}部屋編集{% else %}部屋登録{% endif %} | {{ property.name }} | シェアハウス管理
+{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="bi bi-{% if mode == 'edit' %}pencil-square{% else %}door-closed{% endif %} me-2 text-primary"></i>
+      {% if mode == 'edit' %}部屋情報を編集{% else %}新しい部屋を登録{% endif %}
+    </h1>
+    <p class="page-subtitle mb-0">{{ property.name }}</p>
+  </div>
+  <a href="{% if mode == 'edit' %}/rooms/{{ room.id }}{% else %}/properties/{{ property.id }}{% endif %}"
+     class="btn btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>戻る
+  </a>
+</div>
+
+<div class="row justify-content-center">
+  <div class="col-lg-8 col-xl-7">
+    <div class="card">
+      <div class="card-body p-4">
+
+        {# バリデーションエラー #}
+        {% if errors %}
+        <div class="alert alert-danger py-2 small" role="alert">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          <ul class="mb-0 mt-1 ps-3">
+            {% for field, msg in errors.items() %}
+            <li>{{ msg }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        <form method="POST"
+              action="{% if mode == 'edit' %}/rooms/{{ room.id }}/edit{% else %}/properties/{{ property.id }}/rooms{% endif %}"
+              novalidate id="roomForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+          <div class="row g-3">
+
+            {# 部屋番号 #}
+            <div class="col-12 col-md-6">
+              <label for="room_number" class="form-label">
+                部屋番号 <span class="required-mark">*</span>
+              </label>
+              <input type="text" id="room_number" name="room_number"
+                     class="form-control {% if errors.room_number %}is-invalid{% endif %}"
+                     value="{{ room.room_number if room else '' }}"
+                     required maxlength="20" placeholder="例: 101">
+              {% if errors.room_number %}
+              <div class="invalid-feedback">{{ errors.room_number }}</div>
+              {% endif %}
+            </div>
+
+            {# 部屋名 #}
+            <div class="col-12 col-md-6">
+              <label for="room_name" class="form-label">部屋名（任意）</label>
+              <input type="text" id="room_name" name="room_name"
+                     class="form-control"
+                     value="{{ room.room_name if room else '' }}"
+                     maxlength="100" placeholder="例: ルームA">
+            </div>
+
+            {# 面積 #}
+            <div class="col-12 col-md-6">
+              <label for="floor_area" class="form-label">面積</label>
+              <div class="input-group">
+                <input type="number" id="floor_area" name="floor_area"
+                       class="form-control"
+                       value="{{ room.floor_area if room else '' }}"
+                       min="0.01" step="0.01" placeholder="例: 12.5">
+                <span class="input-group-text">m²</span>
+              </div>
+            </div>
+
+            {# 標準家賃 #}
+            <div class="col-12 col-md-6">
+              <label for="standard_rent" class="form-label">
+                標準家賃（月額） <span class="required-mark">*</span>
+              </label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="standard_rent" name="standard_rent"
+                       class="form-control {% if errors.standard_rent %}is-invalid{% endif %}"
+                       value="{{ room.standard_rent | int if room else '' }}"
+                       required min="0" step="1" placeholder="例: 55000">
+              </div>
+              {% if errors.standard_rent %}
+              <div class="invalid-feedback d-block">{{ errors.standard_rent }}</div>
+              {% endif %}
+            </div>
+
+            {# 鍵番号 #}
+            <div class="col-12 col-md-6">
+              <label for="key_number" class="form-label">鍵番号</label>
+              <input type="text" id="key_number" name="key_number"
+                     class="form-control"
+                     value="{{ room.key_number if room else '' }}"
+                     maxlength="50" placeholder="例: K-101-A">
+            </div>
+
+            {# メモ #}
+            <div class="col-12">
+              <label for="memo" class="form-label">メモ</label>
+              <textarea id="memo" name="memo" class="form-control"
+                        rows="3" placeholder="備考" maxlength="1000">{{ room.memo if room else '' }}</textarea>
+            </div>
+
+            {# 家賃変更確認チェック（edit 時のみ） #}
+            {% if show_confirm_rent is defined and show_confirm_rent %}
+            <div class="col-12">
+              <div class="alert alert-warning py-2 small">
+                <div class="form-check">
+                  <input class="form-check-input" type="checkbox" id="confirm_rent_change"
+                         name="confirm_rent_change" value="true">
+                  <label class="form-check-label" for="confirm_rent_change">
+                    入居中の住人がいます。標準家賃の変更を確認しました（既存契約の月額家賃は変更されません）
+                  </label>
+                </div>
+              </div>
+            </div>
+            {% endif %}
+
+          </div>
+
+          {# 送信ボタン #}
+          <div class="d-flex gap-3 justify-content-end mt-4 pt-3 border-top">
+            <a href="{% if mode == 'edit' %}/rooms/{{ room.id }}{% else %}/properties/{{ property.id }}{% endif %}"
+               class="btn btn-secondary">
+              <i class="bi bi-x-circle me-1"></i>キャンセル
+            </a>
+            <button type="submit" class="btn btn-primary">
+              <i class="bi bi-{% if mode == 'edit' %}save{% else %}plus-circle{% endif %} me-1"></i>
+              {% if mode == 'edit' %}変更を保存{% else %}部屋を登録{% endif %}
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

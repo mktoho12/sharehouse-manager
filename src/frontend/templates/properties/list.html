@@ -1,0 +1,167 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   物件一覧 — シェアハウス管理システム
+   GET /properties
+   テンプレートデータ:
+     properties   : 物件一覧 (id, name, address, property_type, total_rooms,
+                     occupied_rooms, occupancy_rate, monthly_income, is_active)
+     filter_type  : all / owned / leased
+     filter_active: True / False
+   ==================================================================== #}
+
+{% block title %}物件管理 | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-building me-2 text-primary"></i>物件管理</h1>
+    <p class="page-subtitle mb-0">
+      {{ properties|length if properties else 0 }}件登録中
+      {% if filter_type and filter_type != 'all' %}（{{ '購入物件' if filter_type == 'owned' else '賃貸転貸' }}のみ）{% endif %}
+    </p>
+  </div>
+  <a href="/properties/new" class="btn btn-primary">
+    <i class="bi bi-plus-circle me-1"></i>物件を登録
+  </a>
+</div>
+
+{# ---- フィルターバー ---- #}
+<div class="filter-bar mb-3 d-flex flex-wrap gap-2 align-items-center">
+  <span class="fw-semibold small text-muted me-1">
+    <i class="bi bi-funnel me-1"></i>種別:
+  </span>
+  <div class="btn-group btn-group-sm" role="group" aria-label="物件種別フィルター">
+    <a href="/properties?type=all"
+       class="btn {% if not filter_type or filter_type == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+      すべて
+    </a>
+    <a href="/properties?type=owned"
+       class="btn {% if filter_type == 'owned' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+      <i class="bi bi-house-check me-1"></i>購入
+    </a>
+    <a href="/properties?type=leased"
+       class="btn {% if filter_type == 'leased' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+      <i class="bi bi-arrow-repeat me-1"></i>転貸
+    </a>
+  </div>
+</div>
+
+{# ---- 物件カード一覧 ---- #}
+{% if properties %}
+<div class="row g-3" id="propertyList">
+  {% for prop in properties %}
+  <div class="col-sm-6 col-xl-4">
+    <div class="card h-100 {% if not prop.is_active %}opacity-60{% endif %}"
+         id="prop-{{ prop.id }}">
+
+      {# カードヘッダー #}
+      <div class="card-header d-flex justify-content-between align-items-start gap-2">
+        <div class="min-w-0 flex-grow-1">
+          <h5 class="card-title mb-0 text-truncate" title="{{ prop.name }}">
+            {{ prop.name }}
+          </h5>
+          <p class="text-muted small mb-0 text-truncate" title="{{ prop.address }}">
+            <i class="bi bi-geo-alt me-1"></i>{{ prop.address }}
+          </p>
+        </div>
+        <div class="d-flex flex-column align-items-end gap-1 flex-shrink-0">
+          <span class="badge {% if prop.property_type == 'owned' %}badge-owned{% else %}badge-leased{% endif %}">
+            {% if prop.property_type == 'owned' %}購入{% else %}転貸{% endif %}
+          </span>
+          {% if not prop.is_active %}
+          <span class="badge bg-secondary">無効</span>
+          {% endif %}
+        </div>
+      </div>
+
+      {# カードボディ #}
+      <div class="card-body py-3">
+
+        {# 稼働率バー #}
+        <div class="mb-3">
+          <div class="d-flex justify-content-between align-items-baseline mb-1">
+            <span class="small text-muted">稼働率</span>
+            <span class="fw-bold small
+              {% if prop.occupancy_rate >= 80 %}text-success
+              {% elif prop.occupancy_rate >= 50 %}text-warning
+              {% else %}text-danger{% endif %}">
+              {{ "%.0f"|format(prop.occupancy_rate | default(0)) }}%
+              <span class="fw-normal text-muted">({{ prop.occupied_rooms }}/{{ prop.total_rooms }}室)</span>
+            </span>
+          </div>
+          <div class="occupancy-bar">
+            <div class="progress-bar
+              {% if prop.occupancy_rate >= 80 %}bg-success
+              {% elif prop.occupancy_rate >= 50 %}bg-warning
+              {% else %}bg-danger{% endif %}"
+                 role="progressbar"
+                 style="width: {{ prop.occupancy_rate | default(0) }}%"
+                 aria-valuenow="{{ prop.occupancy_rate }}"
+                 aria-valuemin="0" aria-valuemax="100">
+            </div>
+          </div>
+        </div>
+
+        {# 当月収入 #}
+        <div class="d-flex justify-content-between align-items-center py-1 border-top">
+          <span class="small text-muted">当月家賃収入</span>
+          <span class="fw-bold text-success">
+            ¥{{ "{:,.0f}".format(prop.monthly_income | default(0)) }}
+          </span>
+        </div>
+
+      </div>
+
+      {# カードフッター #}
+      <div class="card-footer bg-transparent pt-0 pb-3 border-0">
+        <div class="d-flex gap-2">
+          <a href="/properties/{{ prop.id }}"
+             class="btn btn-outline-primary btn-sm flex-grow-1">
+            <i class="bi bi-eye me-1"></i>詳細を見る
+          </a>
+          {% if prop.is_active %}
+          <a href="/properties/{{ prop.id }}/edit"
+             class="btn btn-outline-secondary btn-sm"
+             title="編集">
+            <i class="bi bi-pencil"></i>
+          </a>
+          <button type="button"
+                  class="btn btn-outline-danger btn-sm"
+                  onclick="showConfirmModal(
+                    '/properties/{{ prop.id }}/deactivate',
+                    '「{{ prop.name | e }}」を無効化します。\n入居中の住人がいる場合は実行できません。',
+                    '無効化する',
+                    'btn-danger'
+                  )"
+                  title="無効化">
+            <i class="bi bi-trash"></i>
+          </button>
+          {% endif %}
+        </div>
+      </div>
+
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+{% else %}
+{# 物件ゼロ #}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-building-slash fs-1 text-muted mb-3 d-block opacity-50"></i>
+    <h5 class="text-muted mb-2">物件が登録されていません</h5>
+    <p class="text-muted small mb-3">
+      まず物件を登録してください。物件ごとに部屋・住人・家賃・経費を管理できます。
+    </p>
+    <a href="/properties/new" class="btn btn-primary">
+      <i class="bi bi-plus-circle me-1"></i>最初の物件を登録する
+    </a>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

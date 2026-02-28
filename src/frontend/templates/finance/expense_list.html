@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   経費一覧 — シェアハウス管理システム
+   GET /finance/expenses
+   テンプレートデータ:
+     expenses            : 経費一覧 (Expense オブジェクト)
+     total_amount        : 合計金額
+     year                : 対象年
+     property_id         : 選択中の物件ID
+     category            : 選択中のカテゴリ
+     properties          : 物件リスト
+     expense_categories  : 経費カテゴリマスタ
+   ==================================================================== #}
+
+{% block title %}経費一覧 {{ year }}年 | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-receipt me-2 text-warning"></i>経費一覧</h1>
+    <p class="page-subtitle mb-0">
+      {{ year }}年 / {{ expenses | length }}件 / 合計 ¥{{ "{:,.0f}".format(total_amount | default(0)) }}
+    </p>
+  </div>
+  <a href="/finance/expenses/new" class="btn btn-primary">
+    <i class="bi bi-plus-circle me-1"></i>経費を登録
+  </a>
+</div>
+
+{# ---- フィルターバー ---- #}
+<div class="filter-bar mb-3">
+  <form method="GET" action="/finance/expenses" class="row g-2 align-items-end">
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">年度</label>
+      <select name="year" class="form-select form-select-sm" onchange="this.form.submit()" style="width: 120px;">
+        {% for y in range(year + 1, year - 5, -1) %}
+        <option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}年</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">物件</label>
+      <select name="property_id" class="form-select form-select-sm" onchange="this.form.submit()" style="min-width: 150px;">
+        <option value="">すべての物件</option>
+        {% for p in properties %}
+        <option value="{{ p.id }}" {% if property_id and property_id == p.id %}selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">費目</label>
+      <select name="category" class="form-select form-select-sm" onchange="this.form.submit()" style="min-width: 150px;">
+        <option value="">すべて</option>
+        {% for cat_key, cat_label in expense_categories.items() %}
+        <option value="{{ cat_key }}" {% if category == cat_key %}selected{% endif %}>{{ cat_label }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </form>
+</div>
+
+{# ---- 経費テーブル ---- #}
+{% if expenses %}
+<div class="card">
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" aria-label="経費一覧">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">日付</th>
+            <th scope="col">費目</th>
+            <th scope="col" class="d-none d-md-table-cell">物件</th>
+            <th scope="col" class="text-end">金額</th>
+            <th scope="col" class="d-none d-lg-table-cell">摘要</th>
+            <th scope="col" class="text-center" style="width: 120px;">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for exp in expenses %}
+          <tr>
+            <td class="small no-wrap">
+              {{ exp.expense_date.strftime('%Y/%m/%d') if exp.expense_date is not string else exp.expense_date }}
+            </td>
+            <td>
+              <span class="badge bg-secondary bg-opacity-10 text-dark">
+                {{ expense_categories.get(exp.category, exp.category) }}
+              </span>
+              {% if exp.is_depreciation %}
+              <span class="badge bg-info text-dark text-xxs ms-1">自動</span>
+              {% endif %}
+            </td>
+            <td class="d-none d-md-table-cell small text-truncate" style="max-width: 120px;">
+              {{ exp.property.name if exp.property else '（共通）' }}
+            </td>
+            <td class="amount-cell">¥{{ "{:,.0f}".format(exp.amount) }}</td>
+            <td class="d-none d-lg-table-cell small text-muted text-truncate" style="max-width: 200px;">
+              {{ exp.description | default('') }}
+            </td>
+            <td class="text-center">
+              {% if not exp.is_depreciation %}
+              <div class="d-flex gap-1 justify-content-center">
+                <a href="/finance/expenses/{{ exp.id }}/edit"
+                   class="btn btn-outline-secondary btn-sm py-0 px-2" title="編集">
+                  <i class="bi bi-pencil"></i>
+                </a>
+                <button type="button"
+                        class="btn btn-outline-danger btn-sm py-0 px-2"
+                        onclick="showConfirmModal(
+                          '/finance/expenses/{{ exp.id }}/delete',
+                          'この経費を削除しますか？\n費目: {{ expense_categories.get(exp.category, exp.category) }}\n金額: ¥{{ "{:,.0f}".format(exp.amount) }}',
+                          '削除する',
+                          'btn-danger'
+                        )"
+                        title="削除">
+                  <i class="bi bi-trash"></i>
+                </button>
+              </div>
+              {% else %}
+              <span class="text-muted text-xxs">自動計上</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-light">
+          <tr>
+            <td colspan="3" class="fw-bold">合計</td>
+            <td class="amount-cell fw-bold">¥{{ "{:,.0f}".format(total_amount) }}</td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% else %}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-receipt-cutoff fs-1 text-muted mb-3 d-block opacity-50"></i>
+    <h5 class="text-muted mb-2">該当する経費がありません</h5>
+    <a href="/finance/expenses/new" class="btn btn-primary mt-2">
+      <i class="bi bi-plus-circle me-1"></i>経費を登録する
+    </a>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

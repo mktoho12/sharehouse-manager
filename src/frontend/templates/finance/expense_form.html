@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   経費登録・編集フォーム — シェアハウス管理システム
+   GET  /finance/expenses/new       (mode="new")
+   GET  /finance/expenses/{id}/edit (mode="edit")
+   テンプレートデータ:
+     mode                : "new" / "edit"
+     expense             : 経費オブジェクト（edit 時）
+     properties          : 物件リスト
+     expense_categories  : 経費カテゴリマスタ
+     errors              : バリデーションエラー
+     today               : 今日の日付
+   ==================================================================== #}
+
+{% block title %}
+  {% if mode == 'edit' %}経費編集{% else %}経費登録{% endif %} | シェアハウス管理
+{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="bi bi-{% if mode == 'edit' %}pencil-square{% else %}receipt-cutoff{% endif %} me-2 text-primary"></i>
+      {% if mode == 'edit' %}経費を編集{% else %}経費を登録{% endif %}
+    </h1>
+  </div>
+  <a href="/finance/expenses" class="btn btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>経費一覧に戻る
+  </a>
+</div>
+
+<div class="row justify-content-center">
+  <div class="col-lg-8 col-xl-7">
+    <div class="card">
+      <div class="card-body p-4">
+
+        {# バリデーションエラー #}
+        {% if errors %}
+        <div class="alert alert-danger py-2 small" role="alert">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          <strong>入力内容にエラーがあります:</strong>
+          <ul class="mb-0 mt-1 ps-3">
+            {% for field, msg in errors.items() %}
+            <li>{{ msg }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        <form method="POST"
+              action="{% if mode == 'edit' %}/finance/expenses/{{ expense.id }}/edit{% else %}/finance/expenses{% endif %}"
+              novalidate id="expenseForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+          <div class="row g-3">
+
+            {# 経費日付 #}
+            <div class="col-12 col-md-6">
+              <label for="expense_date" class="form-label">
+                日付 <span class="required-mark">*</span>
+              </label>
+              <input type="date" id="expense_date" name="expense_date"
+                     class="form-control {% if errors.expense_date %}is-invalid{% endif %}"
+                     value="{{ expense.expense_date if expense else (today | default('')) }}"
+                     required>
+              {% if errors.expense_date %}
+              <div class="invalid-feedback">{{ errors.expense_date }}</div>
+              {% endif %}
+            </div>
+
+            {# 費目カテゴリ #}
+            <div class="col-12 col-md-6">
+              <label for="category" class="form-label">
+                費目 <span class="required-mark">*</span>
+              </label>
+              <select id="category" name="category"
+                      class="form-select {% if errors.category %}is-invalid{% endif %}"
+                      required>
+                <option value="">-- 選択してください --</option>
+                {% for cat_key, cat_label in expense_categories.items() %}
+                <option value="{{ cat_key }}"
+                  {% if expense and expense.category == cat_key %}selected{% endif %}>
+                  {{ cat_label }}
+                </option>
+                {% endfor %}
+              </select>
+              {% if errors.category %}
+              <div class="invalid-feedback">{{ errors.category }}</div>
+              {% endif %}
+            </div>
+
+            {# 金額 #}
+            <div class="col-12 col-md-6">
+              <label for="amount" class="form-label">
+                金額（円） <span class="required-mark">*</span>
+              </label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="amount" name="amount"
+                       class="form-control {% if errors.amount %}is-invalid{% endif %}"
+                       value="{{ expense.amount | int if expense else '' }}"
+                       required min="1" step="1" placeholder="例: 15000">
+              </div>
+              {% if errors.amount %}
+              <div class="invalid-feedback d-block">{{ errors.amount }}</div>
+              {% endif %}
+            </div>
+
+            {# 物件 #}
+            <div class="col-12 col-md-6">
+              <label for="property_id" class="form-label">物件</label>
+              <select id="property_id" name="property_id" class="form-select">
+                <option value="">（共通 / 物件なし）</option>
+                {% for p in properties %}
+                <option value="{{ p.id }}"
+                  {% if expense and expense.property_id == p.id %}selected{% endif %}>
+                  {{ p.name }}
+                </option>
+                {% endfor %}
+              </select>
+              <div class="form-text">特定の物件に紐づく経費の場合に選択してください。</div>
+            </div>
+
+            {# 会計年度 #}
+            <div class="col-12 col-md-6">
+              <label for="fiscal_year" class="form-label">会計年度</label>
+              <input type="number" id="fiscal_year" name="fiscal_year"
+                     class="form-control"
+                     value="{{ expense.fiscal_year if expense else '' }}"
+                     placeholder="日付から自動判定">
+              <div class="form-text">空欄の場合は日付の年が自動設定されます。</div>
+            </div>
+
+            {# 摘要 #}
+            <div class="col-12">
+              <label for="description" class="form-label">摘要</label>
+              <textarea id="description" name="description" class="form-control"
+                        rows="3" placeholder="経費の詳細や備考" maxlength="1000">{{ expense.description if expense else '' }}</textarea>
+            </div>
+
+          </div>
+
+          {# 送信ボタン #}
+          <div class="d-flex gap-3 justify-content-end mt-4 pt-3 border-top">
+            <a href="/finance/expenses" class="btn btn-secondary">
+              <i class="bi bi-x-circle me-1"></i>キャンセル
+            </a>
+            <button type="submit" class="btn btn-primary" id="expenseSubmitBtn">
+              <i class="bi bi-{% if mode == 'edit' %}save{% else %}plus-circle{% endif %} me-1"></i>
+              {% if mode == 'edit' %}変更を保存{% else %}経費を登録{% endif %}
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}

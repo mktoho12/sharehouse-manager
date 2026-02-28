@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   ログイン画面 — シェアハウス管理システム
+   GET  /auth/login
+   テンプレートデータ:
+     next       : ログイン後リダイレクト先
+     csrf_token : CSRF トークン
+     error      : エラーメッセージ（ログイン失敗時）
+   ==================================================================== #}
+
+{% block title %}ログイン | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+<div class="row justify-content-center align-items-center" style="min-height: 60vh;">
+  <div class="col-sm-10 col-md-7 col-lg-5 col-xl-4">
+
+    <div class="text-center mb-4">
+      <i class="bi bi-house-fill text-primary" style="font-size: 3rem;"></i>
+      <h1 class="h3 fw-bold mt-2">シェアハウス管理システム</h1>
+      <p class="text-muted small">管理者アカウントでログインしてください</p>
+    </div>
+
+    <div class="card shadow-sm">
+      <div class="card-body p-4">
+
+        {# エラーメッセージ #}
+        {% if error %}
+        <div class="alert alert-danger py-2 small" role="alert">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>{{ error }}
+        </div>
+        {% endif %}
+
+        {# パスワード変更完了メッセージ #}
+        {% if request.query_params.get('changed') %}
+        <div class="alert alert-success py-2 small" role="alert">
+          <i class="bi bi-check-circle-fill me-1"></i>パスワードを変更しました。新しいパスワードでログインしてください。
+        </div>
+        {% endif %}
+
+        <form method="POST" action="/auth/login" novalidate>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="next" value="{{ next | default('/') }}">
+
+          {# ユーザー名 #}
+          <div class="mb-3">
+            <label for="username" class="form-label fw-semibold">
+              <i class="bi bi-person me-1"></i>ユーザー名
+            </label>
+            <input type="text" id="username" name="username"
+                   class="form-control" required
+                   placeholder="ユーザー名を入力"
+                   maxlength="100" autocomplete="username" autofocus>
+          </div>
+
+          {# パスワード #}
+          <div class="mb-4">
+            <label for="password" class="form-label fw-semibold">
+              <i class="bi bi-lock me-1"></i>パスワード
+            </label>
+            <input type="password" id="password" name="password"
+                   class="form-control" required
+                   placeholder="パスワードを入力"
+                   maxlength="128" autocomplete="current-password">
+          </div>
+
+          {# ログインボタン #}
+          <button type="submit" class="btn btn-primary w-100 py-2">
+            <i class="bi bi-box-arrow-in-right me-1"></i>ログイン
+          </button>
+
+        </form>
+
+      </div>
+    </div>
+
+    <div class="text-center mt-3">
+      <small class="text-muted">
+        <i class="bi bi-shield-lock me-1"></i>
+        通信は暗号化されています
+      </small>
+    </div>
+
+  </div>
+</div>
+
+{% endblock %}

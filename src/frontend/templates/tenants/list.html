@@ -1,0 +1,358 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   住人管理画面 — シェアハウス管理システム
+   GET /tenants
+   テンプレートデータ:
+     tenants    : 住人一覧 (id, full_name, full_name_kana, room_number,
+                   property_name, move_in_date, monthly_rent,
+                   status, rent_status, overdue_months)
+     total      : 総件数
+     page       : 現在ページ
+     per_page   : 1ページあたり件数
+     status_filter  : active / moved_out / all
+     search_query   : 検索キーワード
+     properties     : フィルター用物件一覧
+     selected_property_id : 選択中の物件ID
+   ==================================================================== #}
+
+{% block title %}住人管理 | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-people-fill me-2 text-primary"></i>住人管理</h1>
+    <p class="page-subtitle mb-0">
+      {{ total | default(0) }}件
+      {% if status_filter == 'active' %}（入居中）{% elif status_filter == 'moved_out' %}（退去済み）{% else %}（全件）{% endif %}
+    </p>
+  </div>
+  <a href="/tenants/new" class="btn btn-primary">
+    <i class="bi bi-person-plus-fill me-1"></i>住人登録・入居手続き
+  </a>
+</div>
+
+{# ---- フィルター・検索バー ---- #}
+<div class="filter-bar mb-3">
+  <form method="GET" action="/tenants" class="row g-2 align-items-end">
+
+    {# 在籍ステータスタブ #}
+    <div class="col-12 col-md-auto">
+      <div class="btn-group btn-group-sm" role="group" aria-label="在籍状況フィルター">
+        <a href="/tenants?status=active{% if search_query %}&q={{ search_query | urlencode }}{% endif %}{% if selected_property_id %}&property_id={{ selected_property_id }}{% endif %}"
+           class="btn {% if status_filter == 'active' or not status_filter %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+          <i class="bi bi-person-check me-1"></i>入居中
+        </a>
+        <a href="/tenants?status=moved_out{% if search_query %}&q={{ search_query | urlencode }}{% endif %}{% if selected_property_id %}&property_id={{ selected_property_id }}{% endif %}"
+           class="btn {% if status_filter == 'moved_out' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+          <i class="bi bi-person-dash me-1"></i>退去済み
+        </a>
+        <a href="/tenants?status=all{% if search_query %}&q={{ search_query | urlencode }}{% endif %}{% if selected_property_id %}&property_id={{ selected_property_id }}{% endif %}"
+           class="btn {% if status_filter == 'all' %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+          全員
+        </a>
+      </div>
+    </div>
+
+    {# 氏名検索 #}
+    <div class="col-12 col-md">
+      <label class="visually-hidden" for="searchQuery">氏名で検索</label>
+      <div class="input-group input-group-sm">
+        <span class="input-group-text bg-white">
+          <i class="bi bi-search text-muted"></i>
+        </span>
+        <input type="text"
+               id="searchQuery"
+               name="q"
+               class="form-control"
+               placeholder="氏名で検索（部分一致）"
+               value="{{ search_query | default('') }}"
+               maxlength="100"
+               autocomplete="off">
+        {% if search_query %}
+        <a href="/tenants?status={{ status_filter | default('active') }}" class="btn btn-outline-secondary btn-sm" title="検索解除">
+          <i class="bi bi-x"></i>
+        </a>
+        {% endif %}
+      </div>
+    </div>
+
+    {# 物件フィルター #}
+    <div class="col-12 col-md-auto">
+      <label class="visually-hidden" for="propertyFilter">物件でフィルター</label>
+      <select id="propertyFilter" name="property_id" class="form-select form-select-sm"
+              onchange="this.form.submit()" style="min-width: 150px;">
+        <option value="">すべての物件</option>
+        {% for p in properties | default([]) %}
+        <option value="{{ p.id }}"
+                {% if selected_property_id and selected_property_id == p.id %}selected{% endif %}>
+          {{ p.name }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <input type="hidden" name="status" value="{{ status_filter | default('active') }}">
+    <div class="col-12 col-md-auto">
+      <button type="submit" class="btn btn-outline-primary btn-sm">
+        <i class="bi bi-funnel me-1"></i>絞り込み
+      </button>
+    </div>
+
+  </form>
+</div>
+
+{# ---- 住人一覧テーブル ---- #}
+{% if tenants %}
+<div class="card">
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0"
+             aria-label="住人一覧">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">氏名</th>
+            <th scope="col">物件・部屋</th>
+            <th scope="col" class="d-none d-md-table-cell">入居日</th>
+            <th scope="col" class="d-none d-lg-table-cell text-end">月額家賃</th>
+            <th scope="col">家賃状況</th>
+            <th scope="col" class="text-center" style="width:120px;">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for tenant in tenants %}
+          <tr class="{% if tenant.overdue_months >= 2 %}table-overdue-2m{% endif %}">
+
+            {# 氏名（個人情報 — autoescape で自動エスケープ） #}
+            <td>
+              <div class="d-flex align-items-center gap-2">
+                <div class="avatar-circle bg-primary bg-opacity-15 text-primary flex-shrink-0"
+                     aria-hidden="true"
+                     style="width:2rem;height:2rem;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.75rem;">
+                  {{ tenant.full_name[0] if tenant.full_name else '?' }}
+                </div>
+                <div class="min-w-0">
+                  <a href="/tenants/{{ tenant.id }}"
+                     class="fw-semibold text-decoration-none text-dark text-truncate d-block"
+                     style="max-width:130px;" title="{{ tenant.full_name }}">
+                    {{ tenant.full_name }}
+                  </a>
+                  <div class="text-xxs text-muted">{{ tenant.full_name_kana }}</div>
+                </div>
+              </div>
+            </td>
+
+            {# 物件・部屋 #}
+            <td>
+              <div class="small fw-semibold text-truncate" style="max-width:120px;"
+                   title="{{ tenant.property_name }}">
+                {{ tenant.property_name }}
+              </div>
+              <div class="text-xxs text-muted">{{ tenant.room_number }}号室</div>
+            </td>
+
+            {# 入居日 #}
+            <td class="d-none d-md-table-cell">
+              <span class="small">
+                {% if tenant.move_in_date %}
+                {{ tenant.move_in_date.strftime('%Y/%m/%d') if tenant.move_in_date is not string
+                   else tenant.move_in_date }}
+                {% else %}―{% endif %}
+              </span>
+            </td>
+
+            {# 月額家賃 #}
+            <td class="d-none d-lg-table-cell amount-cell">
+              ¥{{ "{:,.0f}".format(tenant.monthly_rent | default(0)) }}
+            </td>
+
+            {# 家賃ステータス #}
+            <td>
+              {% if tenant.rent_status == 'paid' %}
+              <span class="badge badge-paid">
+                <i class="bi bi-check-circle me-1"></i>入金済
+              </span>
+              {% elif tenant.rent_status == 'partial' %}
+              <span class="badge badge-partial">
+                <i class="bi bi-dash-circle me-1"></i>一部
+              </span>
+              {% elif tenant.rent_status == 'unpaid' %}
+              <span class="badge badge-unpaid d-flex align-items-center gap-1" style="width:fit-content;">
+                <i class="bi bi-x-circle me-1"></i>未入金
+              </span>
+              {% else %}
+              <span class="badge bg-secondary">―</span>
+              {% endif %}
+
+              {# 滞納警告 #}
+              {% if tenant.overdue_months >= 2 %}
+              <div class="mt-1">
+                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger border-opacity-25 text-xxs">
+                  <i class="bi bi-exclamation-triangle me-1"></i>{{ tenant.overdue_months }}ヶ月超
+                </span>
+              </div>
+              {% endif %}
+            </td>
+
+            {# 操作ボタン #}
+            <td class="text-center">
+              <div class="d-flex gap-1 justify-content-center">
+                <a href="/tenants/{{ tenant.id }}"
+                   class="btn btn-outline-primary btn-sm py-0 px-2"
+                   title="詳細を見る">
+                  <i class="bi bi-eye"></i>
+                </a>
+                {% if tenant.status == 'active' %}
+                <a href="/tenants/{{ tenant.id }}/edit"
+                   class="btn btn-outline-secondary btn-sm py-0 px-2"
+                   title="編集">
+                  <i class="bi bi-pencil"></i>
+                </a>
+                <a href="/tenants/{{ tenant.id }}/move-out"
+                   class="btn btn-outline-warning btn-sm py-0 px-2"
+                   title="退去処理">
+                  <i class="bi bi-door-open"></i>
+                </a>
+                {% endif %}
+              </div>
+            </td>
+
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {# ページネーション #}
+  {% if total and per_page and total > per_page %}
+  <div class="card-footer bg-white border-top d-flex justify-content-between align-items-center">
+    <small class="text-muted">
+      {{ (page - 1) * per_page + 1 }}〜{{ [page * per_page, total]|min }}件 / {{ total }}件
+    </small>
+    {% set total_pages = ((total - 1) // per_page + 1) %}
+    <nav aria-label="ページナビゲーション">
+      <ul class="pagination pagination-sm mb-0">
+        <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page - 1 }}&status={{ status_filter }}&q={{ search_query | default('') }}&property_id={{ selected_property_id | default('') }}"
+             aria-label="前ページ">
+            <i class="bi bi-chevron-left"></i>
+          </a>
+        </li>
+        {% for p in range(1, total_pages + 1) %}
+        {% if p == 1 or p == total_pages or (p >= page - 2 and p <= page + 2) %}
+        <li class="page-item {% if p == page %}active{% endif %}">
+          <a class="page-link" href="?page={{ p }}&status={{ status_filter }}&q={{ search_query | default('') }}&property_id={{ selected_property_id | default('') }}">
+            {{ p }}
+          </a>
+        </li>
+        {% elif p == 2 or p == total_pages - 1 %}
+        <li class="page-item disabled"><span class="page-link">…</span></li>
+        {% endif %}
+        {% endfor %}
+        <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
+          <a class="page-link" href="?page={{ page + 1 }}&status={{ status_filter }}&q={{ search_query | default('') }}&property_id={{ selected_property_id | default('') }}"
+             aria-label="次ページ">
+            <i class="bi bi-chevron-right"></i>
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+  {% endif %}
+
+</div>
+
+{% else %}
+{# 住人がいない場合 #}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-person-slash fs-1 text-muted mb-3 d-block opacity-50"></i>
+    {% if search_query %}
+    <h5 class="text-muted mb-2">「{{ search_query }}」に一致する住人が見つかりませんでした</h5>
+    <a href="/tenants" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-x-circle me-1"></i>検索を解除
+    </a>
+    {% elif status_filter == 'moved_out' %}
+    <h5 class="text-muted mb-2">退去済みの住人はいません</h5>
+    {% else %}
+    <h5 class="text-muted mb-2">入居中の住人はいません</h5>
+    <a href="/tenants/new" class="btn btn-primary mt-2">
+      <i class="bi bi-person-plus-fill me-1"></i>住人を登録する
+    </a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{# ==================================================================
+   住人登録フォーム — テンプレート（入居手続き）
+   GET /tenants/new でフォーム全体を表示するため、別ページへ誘導
+   ここでは住人詳細モーダル（クイック情報表示）のみ定義
+   ================================================================== #}
+
+{# ---- 住人詳細クイックビューモーダル ---- #}
+<div class="modal fade" id="tenantQuickModal" tabindex="-1"
+     aria-labelledby="tenantQuickModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-lg">
+    <div class="modal-content shadow">
+      <div class="modal-header bg-primary text-white">
+        <h5 class="modal-title fw-bold" id="tenantQuickModalLabel">
+          <i class="bi bi-person-badge me-2"></i>住人詳細
+        </h5>
+        <button type="button" class="btn-close btn-close-white"
+                data-bs-dismiss="modal" aria-label="閉じる"></button>
+      </div>
+      <div class="modal-body p-0" id="tenantQuickModalBody">
+        <div class="text-center py-4 text-muted">
+          <div class="spinner-border spinner-border-sm" role="status">
+            <span class="visually-hidden">読み込み中...</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">閉じる</button>
+        <a href="#" id="tenantDetailLink" class="btn btn-primary">
+          <i class="bi bi-arrow-right me-1"></i>詳細ページを開く
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ==================================================================
+   住人登録フォーム（/tenants/new）
+   — Jinja2 継承で別テンプレートに分離することを推奨
+     ここでは参考として主要フォームフィールドをコメントで示す
+   ================================================================== #}
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  'use strict';
+
+  // ---- 氏名検索のデバウンス処理 ----
+  const searchInput = document.getElementById('searchQuery');
+  if (searchInput) {
+    let debounceTimer;
+    searchInput.addEventListener('input', function () {
+      clearTimeout(debounceTimer);
+      // 入力が止まってから800ms後に自動サブミット
+      debounceTimer = setTimeout(function () {
+        if (searchInput.value.length === 0 || searchInput.value.length >= 2) {
+          searchInput.closest('form').submit();
+        }
+      }, 800);
+    });
+  }
+
+  // ---- 住人クイックビューモーダル ----
+  // 詳細リンクをクリックしたとき AJAX でプリビューを取得（将来拡張用）
+  // 現在は詳細ページへのリンクとして動作する
+})();
+</script>
+{% endblock %}

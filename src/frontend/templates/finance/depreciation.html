@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   減価償却スケジュール — シェアハウス管理システム
+   GET /finance/depreciation
+   テンプレートデータ:
+     properties         : 購入物件リスト
+     selected_property  : 選択中の物件オブジェクト
+     schedule           : 減価償却スケジュール一覧 (DepreciationSchedule)
+     calculation_basis  : 計算基礎 (depreciable_cost, rate, annual_amount, remaining_years)
+     today              : 今日の日付
+   ==================================================================== #}
+
+{% block title %}減価償却スケジュール | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-calculator me-2 text-primary"></i>減価償却スケジュール</h1>
+    <p class="page-subtitle mb-0">定額法による建物減価償却の年次計画</p>
+  </div>
+</div>
+
+{# ---- 物件選択 ---- #}
+<div class="filter-bar mb-3">
+  <form method="GET" action="/finance/depreciation" class="row g-2 align-items-end">
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">購入物件を選択</label>
+      <select name="property_id" class="form-select form-select-sm" onchange="this.form.submit()" style="min-width: 200px;">
+        <option value="">-- 物件を選択 --</option>
+        {% for p in properties %}
+        <option value="{{ p.id }}"
+          {% if selected_property and selected_property.id == p.id %}selected{% endif %}>
+          {{ p.name }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+  </form>
+</div>
+
+{% if not properties %}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-building-slash fs-1 text-muted mb-3 d-block opacity-50"></i>
+    <h5 class="text-muted mb-2">購入物件が登録されていません</h5>
+    <p class="text-muted small">減価償却スケジュールは購入物件（自己所有）のみ対象です。</p>
+    <a href="/properties/new" class="btn btn-primary mt-2">
+      <i class="bi bi-plus-circle me-1"></i>物件を登録する
+    </a>
+  </div>
+</div>
+
+{% elif selected_property %}
+
+{# ---- 計算基礎情報 ---- #}
+{% if calculation_basis %}
+<div class="card mb-3">
+  <div class="card-header">
+    <span class="card-title">
+      <i class="bi bi-info-circle text-info me-2"></i>計算基礎 — {{ selected_property.name }}
+    </span>
+  </div>
+  <div class="card-body">
+    <div class="row g-3">
+      <div class="col-6 col-md-3">
+        <div class="kpi-label">取得価格</div>
+        <div class="fw-bold">¥{{ "{:,.0f}".format(selected_property.purchase_price | default(0)) }}</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-label">土地代</div>
+        <div class="fw-bold">¥{{ "{:,.0f}".format(selected_property.land_price | default(0)) }}</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-label">償却対象額</div>
+        <div class="fw-bold text-primary">¥{{ "{:,.0f}".format(calculation_basis.depreciable_cost) }}</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-label">耐用年数</div>
+        <div class="fw-bold">{{ selected_property.useful_life_years }}年（償却率 {{ calculation_basis.rate }}）</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-label">年間償却額</div>
+        <div class="fw-bold">¥{{ "{:,.0f}".format(calculation_basis.annual_amount) }}</div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-label">取得日</div>
+        <div class="fw-bold">{{ selected_property.purchase_date }}</div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{# ---- 償却スケジュールテーブル ---- #}
+{% if schedule %}
+<div class="card mb-3">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span class="card-title">
+      <i class="bi bi-table text-primary me-2"></i>年次償却スケジュール
+    </span>
+    <form method="POST" action="/finance/depreciation/auto-book"
+          onsubmit="return confirm('{{ today.year }}年の減価償却費を経費に自動計上しますか？')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="fiscal_year" value="{{ today.year }}">
+      <button type="submit" class="btn btn-outline-primary btn-sm">
+        <i class="bi bi-journal-check me-1"></i>{{ today.year }}年分を経費計上
+      </button>
+    </form>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" aria-label="減価償却スケジュール">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">年度</th>
+            <th scope="col" class="text-end">期首帳簿価額</th>
+            <th scope="col" class="text-end">償却額</th>
+            <th scope="col" class="text-end">期末帳簿価額</th>
+            <th scope="col" class="text-center">備考</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for s in schedule %}
+          <tr class="{% if s.fiscal_year == today.year %}table-primary{% endif %}">
+            <td class="fw-semibold">
+              {{ s.fiscal_year }}年
+              {% if s.fiscal_year == today.year %}
+              <span class="badge bg-primary text-xxs ms-1">当年</span>
+              {% endif %}
+            </td>
+            <td class="amount-cell">¥{{ "{:,.0f}".format(s.book_value_start) }}</td>
+            <td class="amount-cell text-danger">¥{{ "{:,.0f}".format(s.depreciation_amount) }}</td>
+            <td class="amount-cell">¥{{ "{:,.0f}".format(s.book_value_end) }}</td>
+            <td class="text-center">
+              {% if s.is_final_year %}
+              <span class="badge bg-warning text-dark text-xxs">最終年</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% else %}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-calculator fs-1 text-muted mb-3 d-block opacity-50"></i>
+    <h5 class="text-muted mb-2">減価償却スケジュールがありません</h5>
+    <p class="text-muted small">物件の取得価格・耐用年数が設定されていない可能性があります。</p>
+    <a href="/properties/{{ selected_property.id }}/edit" class="btn btn-outline-primary mt-2">
+      <i class="bi bi-pencil me-1"></i>物件情報を編集
+    </a>
+  </div>
+</div>
+{% endif %}
+
+{% else %}
+{# 物件未選択 #}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-hand-index-thumb fs-1 text-muted mb-3 d-block opacity-50"></i>
+    <h5 class="text-muted mb-2">購入物件を選択してください</h5>
+    <p class="text-muted small">上のドロップダウンから物件を選択すると減価償却スケジュールが表示されます。</p>
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

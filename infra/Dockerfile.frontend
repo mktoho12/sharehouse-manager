@@ -1,0 +1,172 @@
+# =============================================================================
+#  infra/Dockerfile.frontend
+#  シェアハウス管理基幹システム — Next.js (App Router) フロントエンド用 Dockerfile
+#
+#  設計方針:
+#    - node:20-alpine ベース（軽量・Alpine Linux）
+#    - マルチステージビルド 3 段階:
+#        deps    — npm install（node_modules キャッシュ層）
+#        builder — next build（静的アセット生成）
+#        runner  — 実行環境（deps + build 成果物のみ、ソースコードは含まない）
+#    - 非 root ユーザー (nextjs / UID:GID = 1001:1001) で実行
+#    - Next.js standalone 出力モードでイメージサイズを最小化
+#    - 開発環境ではソースコードをバインドマウントしてホットリロード対応
+#
+#  ポート: 3000 (Next.js)
+#  ビルド引数:
+#    - NODE_ENV:    実行環境 (production/development)
+#    - BACKEND_URL: SSR 時のバックエンド URL（コンテナ間通信用）
+#
+#  ビルド例（本番）:
+#    docker build -f infra/Dockerfile.frontend \
+#      --build-arg BACKEND_URL=http://backend:8000 \
+#      -t sharehouse-frontend:latest .
+#
+#  開発時ホットリロード（docker-compose で自動対応）:
+#    volumes:
+#      - ./src/frontend:/app:delegated
+#      - /app/node_modules  # node_modules はコンテナ内のものを使用
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+#  Stage 1: deps — 依存パッケージのインストール
+#  package.json / package-lock.json をキャッシュ層として分離することで
+#  コード変更時の再ビルドを高速化する。
+# -----------------------------------------------------------------------------
+FROM node:20-alpine AS deps
+
+LABEL stage="deps"
+
+# Alpine に必要なネイティブビルドツール
+# libc6-compat: glibc 互換ライブラリ（一部の npm パッケージが必要）
+RUN apk add --no-cache libc6-compat
+
+WORKDIR /app
+
+# 依存パッケージのインストール
+# ※ package.json を先にコピーしてキャッシュを活用する
+COPY src/frontend/package.json      ./package.json
+COPY src/frontend/package-lock.json* ./
+
+# npm ci: package-lock.json を厳密に使用（再現性のあるインストール）
+# --prefer-offline: キャッシュを優先使用してビルド高速化
+RUN npm ci --prefer-offline 2>/dev/null \
+    || npm install --prefer-offline
+
+
+# -----------------------------------------------------------------------------
+#  Stage 2: builder — Next.js ビルド
+#  本番用の静的アセットと standalone サーバーを生成する。
+# -----------------------------------------------------------------------------
+FROM node:20-alpine AS builder
+
+LABEL stage="builder"
+
+WORKDIR /app
+
+# deps ステージから node_modules を引き継ぐ
+COPY --from=deps /app/node_modules ./node_modules
+
+# ソースコードをコピー
+COPY src/frontend/ .
+
+# ビルド引数（デフォルトは production）
+ARG NODE_ENV=production
+ARG BACKEND_URL=http://backend:8000
+
+# Next.js の設定:
+# - クライアントサイドは Nginx 経由で /api/* にアクセス（相対パス）
+# - サーバーコンポーネント（SSR）はコンテナ名 "backend:8000" に直接アクセス
+ENV NODE_ENV=${NODE_ENV} \
+    NEXT_TELEMETRY_DISABLED=1 \
+    BACKEND_URL=${BACKEND_URL}
+
+# next.config.ts に output: 'standalone' が設定されているか確認
+# 未設定の場合は警告を出すが、ビルドは継続する
+RUN if ! grep -q "standalone" next.config.ts 2>/dev/null && \
+       ! grep -q "standalone" next.config.js 2>/dev/null && \
+       ! grep -q "standalone" next.config.mjs 2>/dev/null; then \
+    echo "⚠️  next.config.ts に output: 'standalone' の設定を追加することを推奨します"; \
+    echo "    これにより Docker イメージサイズを大幅に削減できます"; \
+fi
+
+# プロダクションビルド実行
+RUN npm run build
+
+# ビルド成果物の確認
+RUN ls -la .next/ 2>/dev/null || (echo "❌ .next ディレクトリが見つかりません" && exit 1) \
+    && echo "✅ Next.js ビルド成功"
+
+
+# -----------------------------------------------------------------------------
+#  Stage 3: runner — 実行環境（最小イメージ）
+#  ソースコードを含まず、next start に必要なファイルのみを含む。
+#  standalone モードがある場合は server.js を直接実行（高速起動）。
+# -----------------------------------------------------------------------------
+FROM node:20-alpine AS runner
+
+LABEL maintainer="infra-engineer" \
+      description="Sharehouse Management System — Next.js Frontend" \
+      version="2.0.0" \
+      org.opencontainers.image.title="sharehouse-frontend" \
+      org.opencontainers.image.description="シェアハウス管理基幹システム フロントエンド"
+
+# ==========  OS セキュリティ対策  ==========
+RUN apk update && apk upgrade --no-cache \
+    && apk add --no-cache \
+        # ヘルスチェック用
+        curl \
+    # setuid/setgid ビットの除去
+    && find / -perm /6000 -type f -exec chmod a-s {} \; 2>/dev/null || true
+
+# ==========  非 root ユーザーの作成  ==========
+RUN addgroup --system --gid 1001 nodejs \
+    && adduser --system --uid 1001 --ingroup nodejs nextjs
+
+# ==========  アプリケーションディレクトリの準備  ==========
+WORKDIR /app
+
+# ----- standalone モードのビルド成果物をコピー -----
+# standalone モードの場合: .next/standalone に最小 Node.js サーバーが生成される
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static     ./.next/static
+
+# public/ ディレクトリ（存在する場合）
+COPY --from=builder --chown=nextjs:nodejs /app/public           ./public 2>/dev/null || true
+
+# ----- standalone モードが無効な場合のフォールバック -----
+# 通常の next start 用に必要なファイルをコピー
+COPY --from=builder --chown=nextjs:nodejs /app/.next            ./.next
+COPY --from=builder --chown=nextjs:nodejs /app/node_modules     ./node_modules
+COPY --from=builder --chown=nextjs:nodejs /app/package.json     ./package.json
+
+# ==========  環境変数の設定  ==========
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    # SSR 時のバックエンド接続先（コンテナ間通信）
+    # クライアントサイドは Nginx の /api/* リバースプロキシを使用するため設定不要
+    BACKEND_URL=http://backend:8000
+
+# ==========  ポート  ==========
+EXPOSE 3000
+
+# ==========  ヘルスチェック  ==========
+# 起動後 40 秒待機し、30 秒ごとにトップページを確認。
+# 連続 3 回失敗でコンテナを unhealthy に設定。
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -fs http://localhost:3000/ || exit 1
+
+# ==========  非 root ユーザーに切り替え  ==========
+USER nextjs
+
+# ==========  起動コマンド  ==========
+# standalone モードがある場合は server.js を直接実行（高速起動・メモリ効率が良い）
+# ない場合は next start（通常モード）
+CMD if [ -f "server.js" ]; then \
+        node server.js; \
+    else \
+        node_modules/.bin/next start --port 3000 --hostname 0.0.0.0; \
+    fi

@@ -1,0 +1,438 @@
+# =============================================================================
+#  docker-compose.yml — シェアハウス管理基幹システム マルチコンテナ開発環境構成
+#
+#  サービス構成:
+#    backend  — FastAPI (uvicorn) API サーバー                      ポート: 8000
+#    frontend — Next.js (App Router) フロントエンド                ポート: 3000
+#    nginx    — リバースプロキシ（外部公開）                        ポート: 80
+#    backup   — SQLite 定期バックアップ（cron ベース）
+#
+#  ルーティング:
+#    ブラウザ → Nginx (80)
+#      /api/*          → backend:8000   （FastAPI JSON API）
+#      /_next/*, /*    → frontend:3000  （Next.js UI）
+#
+#  セキュリティ設計:
+#    - 非 root 実行 (backend: UID/GID=10001, frontend: UID/GID=1001)
+#    - read_only ルートファイルシステム + tmpfs で書き込み領域を限定
+#    - cap_drop: ALL（Linux Capability を全削除）
+#    - no-new-privileges（権限昇格防止）
+#    - ネットワーク分離（外部公開ポートは nginx のみ）
+#    - 機密情報は .env ファイルから注入（コード内にハードコードしない）
+#    - security_audit.md CRIT-02/03/04、HIGH-03/04 対応
+#
+#  使用方法:
+#    開発環境（ホットリロード有効）:
+#      docker compose up --build
+#
+#    本番環境（ホットリロード無効・最適化ビルド）:
+#      docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+#  前提条件:
+#    - infra/.env ファイルが存在すること（.env.example からコピー・編集）
+#    - data/, logs/, backups/ ディレクトリが作成されていること
+# =============================================================================
+
+version: "3.9"
+
+# ─────────────────────────────────────────────
+#  共通設定（YAML アンカー）
+# ─────────────────────────────────────────────
+
+# バックエンド共通の環境変数
+x-backend-env: &backend-env
+  ENV: ${ENV:-development}
+  DATABASE_URL: ${DATABASE_URL:-sqlite:////app/data/sharehouse.db}
+  SESSION_SECRET: ${SESSION_SECRET}
+  FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:-}
+  ADMIN_INITIAL_PASSWORD: ${ADMIN_INITIAL_PASSWORD:-}
+  ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+  SESSION_TIMEOUT_MINUTES: ${SESSION_TIMEOUT_MINUTES:-30}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  # Next.js フロントエンドおよび Nginx 経由のリクエストを CORS 許可
+  ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:80,http://frontend:3000}
+  ENABLE_HSTS: ${ENABLE_HSTS:-false}
+
+# 共通セキュリティ設定
+x-security-opts: &security-opts
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
+# 共通ログ設定
+x-logging: &logging
+  logging:
+    driver: "json-file"
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+
+# ─────────────────────────────────────────────
+#  ボリューム定義
+# ─────────────────────────────────────────────
+volumes:
+  # SQLite DB データ（永続化必須）
+  # ホスト側の ./data/ にバインドマウント
+  app_data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${DATA_DIR:-./data}
+
+  # アプリケーションログ
+  app_logs:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${LOGS_DIR:-./logs}
+
+  # DB バックアップ出力先
+  app_backups:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${BACKUPS_DIR:-./backups}
+
+  # フロントエンド node_modules（開発時バインドマウントと共存するための名前付きボリューム）
+  frontend_node_modules:
+    driver: local
+
+
+# ─────────────────────────────────────────────
+#  ネットワーク定義
+# ─────────────────────────────────────────────
+networks:
+  # アプリケーション内部通信ネットワーク
+  # nginx ↔ backend, nginx ↔ frontend の通信に使用
+  app_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24
+
+  # バックエンド専用ネットワーク（フロントエンドとの直接通信は禁止）
+  # backup サービスのみが backend と同じネットワークに参加する
+  backend_network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.1.0/24
+
+
+# ─────────────────────────────────────────────
+#  サービス定義
+# ─────────────────────────────────────────────
+services:
+
+  # ===========================================================================
+  #  backend — FastAPI API サーバー
+  #  - SQLite WAL モードで動作
+  #  - /api/v1/* エンドポイントを提供
+  #  - /health エンドポイントでヘルスチェック
+  # ===========================================================================
+  backend:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.backend
+      target: production
+      args:
+        BUILDKIT_INLINE_CACHE: "1"
+
+    image: sharehouse-backend:${APP_VERSION:-latest}
+    container_name: sharehouse_backend
+
+    # ─── 環境変数 ───────────────────────────────
+    environment:
+      <<: *backend-env
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      WORKERS: "${UVICORN_WORKERS:-1}"
+
+    # ─── ポートマッピング ───────────────────────
+    # 開発環境: ホストから直接アクセス可能（API テスト・Swagger UI 確認用）
+    # 本番環境: nginx のみがアクセスし、ホスト側は公開しない
+    ports:
+      - "${BACKEND_HOST:-127.0.0.1}:${BACKEND_PORT:-8000}:8000"
+
+    # ─── ボリュームマウント ──────────────────────
+    volumes:
+      # データ永続化（SQLite DB / WAL ファイル）
+      - app_data:/app/data
+      # ログ永続化
+      - app_logs:/app/logs
+      # バックアップ出力先
+      - app_backups:/app/backups
+      # 開発時: ソースコードをライブマウント（ホットリロード対応）
+      # ※ 本番環境では下記のコメントを外さないこと
+      - ${BACKEND_SRC_MOUNT:-./src}:/app/src:ro
+
+    # ─── セキュリティ設定 ────────────────────────
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      # Python の一時ファイル用（uvicorn の pidfile など）
+      - /tmp:size=64m,mode=1777
+      - /var/tmp:size=32m,mode=1777
+
+    <<: *security-opts
+
+    # ─── ヘルスチェック ──────────────────────────
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+
+    # ─── 再起動ポリシー ──────────────────────────
+    restart: unless-stopped
+
+    # ─── リソース制限 ────────────────────────────
+    deploy:
+      resources:
+        limits:
+          # SQLite + FastAPI の想定メモリ上限
+          memory: 512m
+          cpus: "1.0"
+        reservations:
+          memory: 128m
+          cpus: "0.25"
+
+    # ─── ネットワーク ────────────────────────────
+    networks:
+      - app_network
+      - backend_network
+
+    # ─── ログ設定 ────────────────────────────────
+    <<: *logging
+
+
+  # ===========================================================================
+  #  frontend — Next.js App Router フロントエンド
+  #  - 開発環境: ソースコードをバインドマウントしてホットリロード対応
+  #  - 本番環境: ビルド済みイメージを standalone モードで実行
+  #  - SSR 時のバックエンドアクセスは backend コンテナに直接通信
+  # ===========================================================================
+  frontend:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.frontend
+      target: runner
+      args:
+        BUILDKIT_INLINE_CACHE: "1"
+        NODE_ENV: ${NODE_ENV:-production}
+        BACKEND_URL: http://backend:8000
+
+    image: sharehouse-frontend:${APP_VERSION:-latest}
+    container_name: sharehouse_frontend
+
+    # ─── 環境変数 ───────────────────────────────
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      NEXT_TELEMETRY_DISABLED: "1"
+      # SSR 時のバックエンド接続先（コンテナ間通信）
+      # クライアントサイドは Nginx 経由の /api/* を使用するため不要
+      BACKEND_URL: http://backend:8000
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+
+    # ─── ポートマッピング ───────────────────────
+    # 開発環境: ホストから直接アクセス可能（UI 確認用）
+    # 本番環境: nginx のみがアクセスし、ホスト側は公開しない
+    ports:
+      - "${FRONTEND_HOST:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
+
+    # ─── ボリュームマウント ──────────────────────
+    volumes:
+      # 開発時: ソースコードをライブマウント（ホットリロード対応）
+      # ※ 本番環境では下記のコメントを外さないこと
+      - ${FRONTEND_SRC_MOUNT:-./src/frontend}:/app:delegated
+      # node_modules はコンテナ内のものを使用（ホスト側を上書きしない）
+      - frontend_node_modules:/app/node_modules
+
+    # ─── セキュリティ設定 ────────────────────────
+    user: "1001:1001"
+
+    <<: *security-opts
+
+    # ─── 依存関係 ────────────────────────────────
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    # ─── ヘルスチェック ──────────────────────────
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:3000/"]
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      retries: 3
+
+    # ─── 再起動ポリシー ──────────────────────────
+    restart: unless-stopped
+
+    # ─── リソース制限 ────────────────────────────
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+          cpus: "1.0"
+        reservations:
+          memory: 256m
+          cpus: "0.25"
+
+    # ─── ネットワーク ────────────────────────────
+    networks:
+      - app_network
+
+    # ─── ログ設定 ────────────────────────────────
+    <<: *logging
+
+
+  # ===========================================================================
+  #  nginx — リバースプロキシ（外部公開ポート 80）
+  #
+  #  ルーティング:
+  #    /api/*       → backend:8000  （FastAPI JSON API）
+  #    /_next/*     → frontend:3000 （Next.js 静的アセット）
+  #    /*           → frontend:3000 （Next.js ページ）
+  #
+  #  セキュリティ機能:
+  #    - セキュリティヘッダー付与（X-Frame-Options, CSP, HSTS 等）
+  #    - レート制限（ログインエンドポイント: 5 req/min）
+  #    - クライアント IP の転送（X-Real-IP, X-Forwarded-For）
+  # ===========================================================================
+  nginx:
+    image: nginx:1.25-alpine
+    container_name: sharehouse_nginx
+
+    # ─── ポートマッピング ───────────────────────
+    # 外部公開ポートは nginx のみ
+    ports:
+      - "${NGINX_HOST:-0.0.0.0}:${NGINX_PORT:-80}:80"
+
+    # ─── ボリュームマウント ──────────────────────
+    volumes:
+      # Nginx 設定ファイル
+      - ./infra/nginx.conf:/etc/nginx/nginx.conf:ro
+      # Nginx ログ出力先
+      - app_logs:/var/log/nginx
+
+    # ─── セキュリティ設定 ────────────────────────
+    # Nginx は設定によっては root での起動が必要なため
+    # read_only は無効化（nginx の tmp ディレクトリへの書き込みが必要）
+    cap_drop:
+      - ALL
+    cap_add:
+      # Nginx がポート 80 でリッスンするために必要
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+
+    # ─── 依存関係 ────────────────────────────────
+    depends_on:
+      backend:
+        condition: service_healthy
+      frontend:
+        condition: service_healthy
+
+    # ─── ヘルスチェック ──────────────────────────
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
+
+    # ─── 再起動ポリシー ──────────────────────────
+    restart: unless-stopped
+
+    # ─── リソース制限 ────────────────────────────
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+          cpus: "0.5"
+        reservations:
+          memory: 32m
+          cpus: "0.1"
+
+    # ─── ネットワーク ────────────────────────────
+    networks:
+      - app_network
+
+    # ─── ログ設定 ────────────────────────────────
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+
+  # ===========================================================================
+  #  backup — SQLite 定期バックアップサービス
+  #
+  #  戦略:
+  #    - SQLite の .backup コマンドで整合性保証バックアップを取得
+  #    - WAL チェックポイント後にバックアップを実行
+  #    - Fernet (AES-128-CBC) でバックアップファイルを暗号化
+  #    - 保持期間を超えた古いバックアップを自動削除
+  # ===========================================================================
+  backup:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.backend
+      target: production
+
+    image: sharehouse-backend:${APP_VERSION:-latest}
+    container_name: sharehouse_backup
+
+    # ─── 環境変数 ───────────────────────────────
+    environment:
+      <<: *backend-env
+      # バックアップ専用の追加設定
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
+      BACKUP_ENCRYPT: ${BACKUP_ENCRYPT:-true}
+
+    # ─── ボリュームマウント ──────────────────────
+    volumes:
+      # DB は読み取り専用マウント
+      - app_data:/app/data:ro
+      # バックアップ出力先は書き込み可
+      - app_backups:/app/backups
+      - app_logs:/app/logs
+
+    # ─── セキュリティ設定 ────────────────────────
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,mode=1777
+
+    <<: *security-opts
+
+    # バックアップスクリプトを実行後 sleep（定期実行は外部 cron 推奨）
+    command: ["sh", "-c", "/app/infra/scripts/backup.sh && sleep infinity"]
+
+    # ─── 依存関係 ────────────────────────────────
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    # ─── ネットワーク ────────────────────────────
+    networks:
+      - backend_network
+
+    # ─── 再起動ポリシー ──────────────────────────
+    restart: unless-stopped
+
+    # ─── ログ設定 ────────────────────────────────
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"

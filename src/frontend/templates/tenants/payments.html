@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   住人別入金履歴 — シェアハウス管理システム
+   GET /tenants/{tenant_id}/payments
+   テンプレートデータ:
+     tenant            : 住人オブジェクト
+     billing_history   : 家賃請求・入金履歴
+                          [{year, month, billing_amount, paid_amount, status, payments}]
+     total_paid        : 累計入金額
+     overdue_count     : 未入金件数
+     year              : フィルター年度（オプション）
+     today             : 今日の日付
+   ==================================================================== #}
+
+{% block title %}入金履歴 — {{ tenant.full_name }} | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="bi bi-cash-stack me-2 text-success"></i>入金履歴
+    </h1>
+    <p class="page-subtitle mb-0">{{ tenant.full_name }}（{{ tenant.full_name_kana }}）</p>
+  </div>
+  <a href="/tenants/{{ tenant.id }}" class="btn btn-outline-secondary btn-sm">
+    <i class="bi bi-arrow-left me-1"></i>住人詳細に戻る
+  </a>
+</div>
+
+{# ---- KPI カード ---- #}
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4">
+    <div class="card kpi-card kpi-success text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">累計入金額</div>
+        <div class="fw-bold fs-5 text-success no-wrap">
+          ¥{{ "{:,.0f}".format(total_paid | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4">
+    <div class="card kpi-card text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">請求件数</div>
+        <div class="fw-bold fs-5">{{ billing_history | length }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4">
+    <div class="card kpi-card {% if overdue_count > 0 %}kpi-danger{% endif %} text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">未入金件数</div>
+        <div class="fw-bold fs-5 {% if overdue_count > 0 %}text-danger{% else %}text-muted{% endif %}">
+          {{ overdue_count }}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ---- 年度フィルター ---- #}
+<div class="filter-bar mb-3">
+  <form method="GET" action="/tenants/{{ tenant.id }}/payments" class="row g-2 align-items-end">
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">年度</label>
+      <select name="year" class="form-select form-select-sm" onchange="this.form.submit()" style="width: 120px;">
+        <option value="">全期間</option>
+        {% for y in range(today.year, today.year - 5, -1) %}
+        <option value="{{ y }}" {% if year and year == y %}selected{% endif %}>{{ y }}年</option>
+        {% endfor %}
+      </select>
+    </div>
+  </form>
+</div>
+
+{# ---- 入金履歴テーブル ---- #}
+{% if billing_history %}
+<div class="card">
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" aria-label="入金履歴">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">年月</th>
+            <th scope="col" class="text-end">請求額</th>
+            <th scope="col" class="text-end">入金額</th>
+            <th scope="col">ステータス</th>
+            <th scope="col" class="d-none d-md-table-cell">入金詳細</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for bh in billing_history %}
+          <tr class="{% if bh.status in ['unpaid', 'partial'] %}table-danger{% endif %}">
+            <td class="fw-semibold">{{ bh.year }}年{{ bh.month }}月</td>
+            <td class="amount-cell">¥{{ "{:,.0f}".format(bh.billing_amount) }}</td>
+            <td class="amount-cell text-success">¥{{ "{:,.0f}".format(bh.paid_amount) }}</td>
+            <td>
+              {% if bh.status == 'paid' %}
+              <span class="badge badge-paid"><i class="bi bi-check-circle me-1"></i>入金済</span>
+              {% elif bh.status == 'partial' %}
+              <span class="badge badge-partial"><i class="bi bi-dash-circle me-1"></i>一部</span>
+              {% else %}
+              <span class="badge badge-unpaid"><i class="bi bi-x-circle me-1"></i>未入金</span>
+              {% endif %}
+            </td>
+            <td class="d-none d-md-table-cell">
+              {% if bh.payments %}
+              <div class="small text-muted">
+                {% for pay in bh.payments %}
+                <div>
+                  {{ pay.payment_date }} / ¥{{ "{:,.0f}".format(pay.amount) }}
+                  / {% if pay.payment_method == 'transfer' %}振込{% elif pay.payment_method == 'cash' %}現金{% else %}その他{% endif %}
+                </div>
+                {% endfor %}
+              </div>
+              {% else %}
+              <span class="text-muted small">—</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-light fw-bold">
+          <tr>
+            <td>合計</td>
+            <td class="text-end">
+              ¥{{ "{:,.0f}".format(billing_history | sum(attribute='billing_amount')) }}
+            </td>
+            <td class="text-end text-success">
+              ¥{{ "{:,.0f}".format(total_paid) }}
+            </td>
+            <td colspan="2"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% else %}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-cash fs-1 text-muted mb-3 d-block opacity-50"></i>
+    <h5 class="text-muted mb-2">入金履歴がありません</h5>
+    {% if year %}
+    <a href="/tenants/{{ tenant.id }}/payments" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-x-circle me-1"></i>年度フィルターを解除
+    </a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

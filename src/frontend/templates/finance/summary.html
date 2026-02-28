@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   収支サマリー — シェアハウス管理システム
+   GET /finance/summary
+   テンプレートデータ:
+     year                : 対象年
+     monthly_summary     : 月別サマリー (month, rent_income, expense_total, depreciation, profit)
+     annual_summary      : 年間合計 (total_rent_income, total_expense, total_depreciation, real_estate_income)
+     expense_by_category : カテゴリ別経費内訳
+     property_breakdown  : 物件別内訳 (property_id, property_name, rent_income, expense, profit)
+     properties          : 物件リスト
+     property_id         : 選択中の物件ID
+     expense_categories  : 経費カテゴリマスタ
+   ==================================================================== #}
+
+{% block title %}収支サマリー {{ year }}年 | シェアハウス管理{% endblock %}
+
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-graph-up me-2 text-primary"></i>収支サマリー</h1>
+    <p class="page-subtitle mb-0">{{ year }}年度 不動産所得の収支概況</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="/finance/export/csv?year={{ year }}" class="btn btn-outline-success btn-sm">
+      <i class="bi bi-file-earmark-spreadsheet me-1"></i>確定申告CSV出力
+    </a>
+  </div>
+</div>
+
+{# ---- 年度選択・物件フィルター ---- #}
+<div class="filter-bar mb-3">
+  <form method="GET" action="/finance/summary" class="row g-2 align-items-end">
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">年度</label>
+      <select name="year" class="form-select form-select-sm" onchange="this.form.submit()" style="width: 120px;">
+        {% for y in range(year + 1, year - 5, -1) %}
+        <option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}年</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">物件</label>
+      <select name="property_id" class="form-select form-select-sm" onchange="this.form.submit()" style="min-width: 150px;">
+        <option value="">すべての物件</option>
+        {% for p in properties %}
+        <option value="{{ p.id }}" {% if property_id and property_id == p.id %}selected{% endif %}>{{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </form>
+</div>
+
+{# ---- 年間サマリーカード ---- #}
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card kpi-success text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">年間家賃収入</div>
+        <div class="fw-bold fs-5 text-success no-wrap">
+          ¥{{ "{:,.0f}".format(annual_summary.total_rent_income | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card kpi-danger text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">年間経費合計</div>
+        <div class="fw-bold fs-5 text-danger no-wrap">
+          ¥{{ "{:,.0f}".format(annual_summary.total_expense | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">うち減価償却費</div>
+        <div class="fw-bold fs-5 no-wrap">
+          ¥{{ "{:,.0f}".format(annual_summary.total_depreciation | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card {% if annual_summary.real_estate_income >= 0 %}kpi-info{% else %}kpi-danger{% endif %} text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">不動産所得</div>
+        <div class="fw-bold fs-5 {% if annual_summary.real_estate_income >= 0 %}text-primary{% else %}text-danger{% endif %} no-wrap">
+          ¥{{ "{:,.0f}".format(annual_summary.real_estate_income | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ---- 月別収支テーブル ---- #}
+<div class="card mb-4">
+  <div class="card-header">
+    <span class="card-title">
+      <i class="bi bi-calendar3 text-primary me-2"></i>月別収支
+    </span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" aria-label="月別収支">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">月</th>
+            <th scope="col" class="text-end">家賃収入</th>
+            <th scope="col" class="text-end">経費合計</th>
+            <th scope="col" class="text-end d-none d-md-table-cell">減価償却費</th>
+            <th scope="col" class="text-end">損益</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for m in monthly_summary %}
+          <tr>
+            <td class="fw-semibold">{{ m.month }}月</td>
+            <td class="amount-cell text-success">¥{{ "{:,.0f}".format(m.rent_income) }}</td>
+            <td class="amount-cell text-danger">¥{{ "{:,.0f}".format(m.expense_total) }}</td>
+            <td class="amount-cell d-none d-md-table-cell text-muted">¥{{ "{:,.0f}".format(m.depreciation) }}</td>
+            <td class="amount-cell fw-bold {% if m.profit >= 0 %}text-primary{% else %}text-danger{% endif %}">
+              ¥{{ "{:,.0f}".format(m.profit) }}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="table-light fw-bold">
+          <tr>
+            <td>合計</td>
+            <td class="text-end text-success">¥{{ "{:,.0f}".format(annual_summary.total_rent_income) }}</td>
+            <td class="text-end text-danger">¥{{ "{:,.0f}".format(annual_summary.total_expense) }}</td>
+            <td class="text-end d-none d-md-table-cell">¥{{ "{:,.0f}".format(annual_summary.total_depreciation) }}</td>
+            <td class="text-end {% if annual_summary.real_estate_income >= 0 %}text-primary{% else %}text-danger{% endif %}">
+              ¥{{ "{:,.0f}".format(annual_summary.real_estate_income) }}
+            </td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+
+  {# ---- 経費カテゴリ別内訳 ---- #}
+  <div class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">
+        <span class="card-title">
+          <i class="bi bi-receipt text-warning me-2"></i>経費カテゴリ別内訳
+        </span>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th scope="col">費目</th>
+                <th scope="col" class="text-end">金額</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for cat_key, cat_label in expense_categories.items() %}
+              {% set cat_amount = expense_by_category.get(cat_key, 0) %}
+              {% if cat_amount > 0 %}
+              <tr>
+                <td>{{ cat_label }}</td>
+                <td class="amount-cell">¥{{ "{:,.0f}".format(cat_amount) }}</td>
+              </tr>
+              {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  {# ---- 物件別内訳 ---- #}
+  <div class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">
+        <span class="card-title">
+          <i class="bi bi-building text-info me-2"></i>物件別内訳
+        </span>
+      </div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+          <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th scope="col">物件名</th>
+                <th scope="col" class="text-end">収入</th>
+                <th scope="col" class="text-end">経費</th>
+                <th scope="col" class="text-end">損益</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for pb in property_breakdown %}
+              <tr>
+                <td>
+                  <a href="/finance/summary?year={{ year }}&property_id={{ pb.property_id }}" class="text-decoration-none">
+                    {{ pb.property_name }}
+                  </a>
+                </td>
+                <td class="amount-cell text-success">¥{{ "{:,.0f}".format(pb.rent_income) }}</td>
+                <td class="amount-cell text-danger">¥{{ "{:,.0f}".format(pb.expense) }}</td>
+                <td class="amount-cell fw-bold {% if pb.profit >= 0 %}text-primary{% else %}text-danger{% endif %}">
+                  ¥{{ "{:,.0f}".format(pb.profit) }}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+{# ---- 収支グラフ ---- #}
+<div class="card mb-4">
+  <div class="card-header">
+    <span class="card-title">
+      <i class="bi bi-bar-chart-line text-primary me-2"></i>月別収支推移グラフ
+    </span>
+  </div>
+  <div class="card-body">
+    <div class="chart-container">
+      <canvas id="summaryChart" aria-label="収支推移グラフ" role="img"></canvas>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  'use strict';
+  const ctx = document.getElementById('summaryChart');
+  if (!ctx) return;
+
+  const data = [
+    {% for m in monthly_summary %}
+    { label: "{{ m.month }}月", income: {{ m.rent_income }}, expense: {{ m.expense_total }}, profit: {{ m.profit }} }{% if not loop.last %},{% endif %}
+    {% endfor %}
+  ];
+
+  new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: data.map(d => d.label),
+      datasets: [
+        {
+          label: '家賃収入', data: data.map(d => d.income),
+          backgroundColor: 'rgba(25,135,84,.7)', borderColor: 'rgba(25,135,84,1)',
+          borderWidth: 1, borderRadius: 4, order: 2
+        },
+        {
+          label: '経費', data: data.map(d => d.expense),
+          backgroundColor: 'rgba(220,53,69,.55)', borderColor: 'rgba(220,53,69,1)',
+          borderWidth: 1, borderRadius: 4, order: 2
+        },
+        {
+          label: '損益', data: data.map(d => d.profit),
+          type: 'line', borderColor: 'rgba(13,110,253,1)',
+          backgroundColor: 'rgba(13,110,253,.12)', borderWidth: 2.5,
+          pointRadius: 4, fill: true, tension: 0.3, order: 1
+        }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        tooltip: {
+          callbacks: {
+            label: function (c) { return c.dataset.label + ': ¥' + new Intl.NumberFormat('ja-JP').format(c.raw); }
+          }
+        }
+      },
+      scales: {
+        y: { beginAtZero: true, ticks: { callback: function (v) { return '¥' + new Intl.NumberFormat('ja-JP').format(v); } } }
+      }
+    }
+  });
+})();
+</script>
+{% endblock %}

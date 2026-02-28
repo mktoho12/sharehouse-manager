@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}403 アクセス拒否{% endblock %}
+{% block content %}
+<div class="text-center py-5">
+  <h1 class="display-1 text-danger">403</h1>
+  <h2>アクセスが拒否されました</h2>
+  <p class="text-muted">{{ message | default("このページにアクセスする権限がありません。") }}</p>
+  <a href="/" class="btn btn-primary mt-3"><i class="bi bi-house me-1"></i>ダッシュボードに戻る</a>
+</div>
+{% endblock %}

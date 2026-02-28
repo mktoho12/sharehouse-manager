@@ -1,0 +1,337 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   住人登録・編集フォーム — シェアハウス管理システム
+   GET  /tenants/new           (mode="new")
+   GET  /tenants/{id}/edit     (mode="edit")
+   テンプレートデータ:
+     mode             : "new" / "edit"
+     tenant           : 住人オブジェクト（edit 時）
+     vacant_rooms     : 空室リスト [(Room, Property)] （new 時）
+     preselected_room : 事前選択された部屋（new 時, room_id パラメーター）
+     errors           : バリデーションエラー
+     today            : 今日の日付
+   ==================================================================== #}
+
+{% block title %}
+  {% if mode == 'edit' %}住人情報編集{% else %}住人登録・入居手続き{% endif %} | シェアハウス管理
+{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="bi bi-{% if mode == 'edit' %}pencil-square{% else %}person-plus-fill{% endif %} me-2 text-primary"></i>
+      {% if mode == 'edit' %}住人情報を編集{% else %}住人登録・入居手続き{% endif %}
+    </h1>
+  </div>
+  <a href="{% if mode == 'edit' and tenant %}/tenants/{{ tenant.id }}{% else %}/tenants{% endif %}"
+     class="btn btn-outline-secondary">
+    <i class="bi bi-arrow-left me-1"></i>戻る
+  </a>
+</div>
+
+<div class="row justify-content-center">
+  <div class="col-lg-9 col-xl-8">
+    <div class="card">
+      <div class="card-body p-4">
+
+        {# バリデーションエラー #}
+        {% if errors %}
+        <div class="alert alert-danger py-2 small" role="alert">
+          <i class="bi bi-exclamation-triangle-fill me-1"></i>
+          <strong>入力内容にエラーがあります:</strong>
+          <ul class="mb-0 mt-1 ps-3">
+            {% for field, msg in errors.items() %}
+            <li>{{ msg }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        <form method="POST"
+              action="{% if mode == 'edit' %}/tenants/{{ tenant.id }}/edit{% else %}/tenants{% endif %}"
+              novalidate id="tenantForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+          {# ==== 個人情報セクション ==== #}
+          <div class="form-section-title">
+            <i class="bi bi-person me-1"></i>個人情報
+          </div>
+
+          <div class="row g-3">
+
+            {# 氏名 #}
+            <div class="col-12 col-md-6">
+              <label for="full_name" class="form-label">
+                氏名 <span class="required-mark">*</span>
+              </label>
+              <input type="text" id="full_name" name="full_name"
+                     class="form-control {% if errors.full_name %}is-invalid{% endif %}"
+                     value="{{ tenant.full_name if tenant else '' }}"
+                     required maxlength="100" placeholder="例: 山田 太郎">
+              {% if errors.full_name %}
+              <div class="invalid-feedback">{{ errors.full_name }}</div>
+              {% endif %}
+            </div>
+
+            {# フリガナ #}
+            <div class="col-12 col-md-6">
+              <label for="full_name_kana" class="form-label">
+                フリガナ <span class="required-mark">*</span>
+              </label>
+              <input type="text" id="full_name_kana" name="full_name_kana"
+                     class="form-control {% if errors.full_name_kana %}is-invalid{% endif %}"
+                     value="{{ tenant.full_name_kana if tenant else '' }}"
+                     required maxlength="100" placeholder="例: ヤマダ タロウ">
+              {% if errors.full_name_kana %}
+              <div class="invalid-feedback">{{ errors.full_name_kana }}</div>
+              {% endif %}
+            </div>
+
+            {# 生年月日 #}
+            <div class="col-12 col-md-4">
+              <label for="birth_date" class="form-label">生年月日</label>
+              <input type="date" id="birth_date" name="birth_date"
+                     class="form-control {% if errors.birth_date %}is-invalid{% endif %}"
+                     value="{{ tenant.birth_date if tenant else '' }}">
+              {% if errors.birth_date %}
+              <div class="invalid-feedback">{{ errors.birth_date }}</div>
+              {% endif %}
+            </div>
+
+            {# 性別 #}
+            <div class="col-12 col-md-4">
+              <label for="gender" class="form-label">性別</label>
+              <select id="gender" name="gender" class="form-select">
+                <option value="">-- 未選択 --</option>
+                <option value="male" {% if tenant and tenant.gender == 'male' %}selected{% endif %}>男性</option>
+                <option value="female" {% if tenant and tenant.gender == 'female' %}selected{% endif %}>女性</option>
+                <option value="other" {% if tenant and tenant.gender == 'other' %}selected{% endif %}>その他</option>
+              </select>
+            </div>
+
+            {# 国籍 #}
+            <div class="col-12 col-md-4">
+              <label for="nationality" class="form-label">国籍</label>
+              <input type="text" id="nationality" name="nationality"
+                     class="form-control"
+                     value="{{ tenant.nationality if tenant else '日本' }}"
+                     maxlength="50" placeholder="日本">
+            </div>
+
+            {# 電話番号 #}
+            <div class="col-12 col-md-6">
+              <label for="phone" class="form-label">電話番号</label>
+              <input type="tel" id="phone" name="phone"
+                     class="form-control {% if errors.phone %}is-invalid{% endif %}"
+                     value="{{ tenant.phone if tenant else '' }}"
+                     maxlength="20" placeholder="例: 090-1234-5678">
+              {% if errors.phone %}
+              <div class="invalid-feedback">{{ errors.phone }}</div>
+              {% endif %}
+            </div>
+
+            {# メールアドレス #}
+            <div class="col-12 col-md-6">
+              <label for="email" class="form-label">メールアドレス</label>
+              <input type="email" id="email" name="email"
+                     class="form-control {% if errors.email %}is-invalid{% endif %}"
+                     value="{{ tenant.email if tenant else '' }}"
+                     maxlength="200" placeholder="例: taro@example.com">
+              {% if errors.email %}
+              <div class="invalid-feedback">{{ errors.email }}</div>
+              {% endif %}
+            </div>
+
+          </div>
+
+          {# ==== 緊急連絡先セクション ==== #}
+          <div class="form-section-title">
+            <i class="bi bi-telephone-inbound me-1"></i>緊急連絡先
+          </div>
+
+          <div class="row g-3">
+            <div class="col-12 col-md-4">
+              <label for="emergency_contact_name" class="form-label">氏名</label>
+              <input type="text" id="emergency_contact_name" name="emergency_contact_name"
+                     class="form-control"
+                     value="{{ tenant.emergency_contact_name if tenant else '' }}"
+                     maxlength="100" placeholder="例: 山田 花子">
+            </div>
+            <div class="col-12 col-md-4">
+              <label for="emergency_contact_relation" class="form-label">続柄</label>
+              <input type="text" id="emergency_contact_relation" name="emergency_contact_relation"
+                     class="form-control"
+                     value="{{ tenant.emergency_contact_relation if tenant else '' }}"
+                     maxlength="50" placeholder="例: 母">
+            </div>
+            <div class="col-12 col-md-4">
+              <label for="emergency_contact_phone" class="form-label">電話番号</label>
+              <input type="tel" id="emergency_contact_phone" name="emergency_contact_phone"
+                     class="form-control"
+                     value="{{ tenant.emergency_contact_phone if tenant else '' }}"
+                     maxlength="20" placeholder="例: 080-9876-5432">
+            </div>
+          </div>
+
+          {# ==== 入居情報セクション（新規登録時のみ） ==== #}
+          {% if mode == 'new' %}
+          <div class="form-section-title">
+            <i class="bi bi-house-door me-1"></i>入居情報
+          </div>
+
+          <div class="row g-3">
+
+            {# 入居する部屋 #}
+            <div class="col-12 col-md-6">
+              <label for="room_id" class="form-label">
+                入居する部屋 <span class="required-mark">*</span>
+              </label>
+              <select id="room_id" name="room_id"
+                      class="form-select {% if errors.room_id %}is-invalid{% endif %}"
+                      required>
+                <option value="">-- 空室を選択 --</option>
+                {% for room, prop in vacant_rooms | default([]) %}
+                <option value="{{ room.id }}"
+                  {% if preselected_room and preselected_room.id == room.id %}selected{% endif %}>
+                  {{ prop.name }} - {{ room.room_number }}号室（¥{{ "{:,.0f}".format(room.standard_rent) }}）
+                </option>
+                {% endfor %}
+              </select>
+              {% if errors.room_id %}
+              <div class="invalid-feedback">{{ errors.room_id }}</div>
+              {% endif %}
+            </div>
+
+            {# 入居日 #}
+            <div class="col-12 col-md-6">
+              <label for="move_in_date" class="form-label">
+                入居日 <span class="required-mark">*</span>
+              </label>
+              <input type="date" id="move_in_date" name="move_in_date"
+                     class="form-control {% if errors.move_in_date %}is-invalid{% endif %}"
+                     value="{{ today }}" required>
+              {% if errors.move_in_date %}
+              <div class="invalid-feedback">{{ errors.move_in_date }}</div>
+              {% endif %}
+            </div>
+
+            {# 月額家賃 #}
+            <div class="col-12 col-md-4">
+              <label for="monthly_rent" class="form-label">
+                月額家賃 <span class="required-mark">*</span>
+              </label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="monthly_rent" name="monthly_rent"
+                       class="form-control {% if errors.monthly_rent %}is-invalid{% endif %}"
+                       required min="1" step="1" placeholder="例: 55000">
+              </div>
+              {% if errors.monthly_rent %}
+              <div class="invalid-feedback d-block">{{ errors.monthly_rent }}</div>
+              {% endif %}
+            </div>
+
+            {# 敷金 #}
+            <div class="col-12 col-md-4">
+              <label for="deposit" class="form-label">敷金</label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="deposit" name="deposit"
+                       class="form-control" value="0"
+                       min="0" step="1" placeholder="0">
+              </div>
+            </div>
+
+            {# 礼金 #}
+            <div class="col-12 col-md-4">
+              <label for="key_money" class="form-label">礼金</label>
+              <div class="input-group">
+                <span class="input-group-text">¥</span>
+                <input type="number" id="key_money" name="key_money"
+                       class="form-control" value="0"
+                       min="0" step="1" placeholder="0">
+              </div>
+            </div>
+
+          </div>
+          {% endif %}
+
+          {# ==== メモ ==== #}
+          <div class="form-section-title">
+            <i class="bi bi-sticky me-1"></i>その他
+          </div>
+          <div class="row g-3">
+            <div class="col-12">
+              <label for="memo" class="form-label">メモ</label>
+              <textarea id="memo" name="memo" class="form-control"
+                        rows="3" placeholder="管理用メモ" maxlength="2000">{{ tenant.memo if tenant else '' }}</textarea>
+            </div>
+          </div>
+
+          {# 送信ボタン #}
+          <div class="d-flex gap-3 justify-content-end mt-4 pt-3 border-top">
+            <a href="{% if mode == 'edit' and tenant %}/tenants/{{ tenant.id }}{% else %}/tenants{% endif %}"
+               class="btn btn-secondary">
+              <i class="bi bi-x-circle me-1"></i>キャンセル
+            </a>
+            <button type="submit" class="btn btn-primary" id="tenantSubmitBtn">
+              <i class="bi bi-{% if mode == 'edit' %}save{% else %}person-plus{% endif %} me-1"></i>
+              {% if mode == 'edit' %}変更を保存{% else %}登録・入居手続き完了{% endif %}
+            </button>
+          </div>
+
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  'use strict';
+
+  // 部屋選択時に標準家賃を自動入力
+  const roomSelect = document.getElementById('room_id');
+  const rentInput = document.getElementById('monthly_rent');
+  if (roomSelect && rentInput) {
+    roomSelect.addEventListener('change', function () {
+      const selected = roomSelect.options[roomSelect.selectedIndex];
+      if (selected && selected.value) {
+        const match = selected.textContent.match(/¥([\d,]+)/);
+        if (match && !rentInput.value) {
+          rentInput.value = match[1].replace(/,/g, '');
+        }
+      }
+    });
+  }
+
+  // フォームバリデーション
+  const form = document.getElementById('tenantForm');
+  if (form) {
+    form.addEventListener('submit', function (e) {
+      if (!form.checkValidity()) {
+        e.preventDefault();
+        e.stopPropagation();
+        form.classList.add('was-validated');
+        const firstInvalid = form.querySelector(':invalid');
+        if (firstInvalid) {
+          firstInvalid.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          firstInvalid.focus();
+        }
+        return;
+      }
+      const btn = document.getElementById('tenantSubmitBtn');
+      if (btn) { btn.disabled = true; btn.classList.add('btn-loading'); }
+      form.classList.add('was-validated');
+    });
+  }
+})();
+</script>
+{% endblock %}

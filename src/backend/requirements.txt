@@ -1,0 +1,28 @@
+# ============================================================
+#  シェアハウス管理基幹システム — 依存パッケージ一覧
+#  Python 3.11+
+# ============================================================
+
+# Web フレームワーク
+fastapi>=0.104
+uvicorn[standard]>=0.24
+python-multipart>=0.0.6    # フォームデータ解析
+
+# テンプレートエンジン
+jinja2>=3.1
+
+# データベース・ORM
+sqlalchemy>=2.0
+alembic>=1.12              # マイグレーション（将来対応）
+
+# 認証・セキュリティ
+passlib[bcrypt]>=1.7       # パスワードハッシュ（bcrypt）
+itsdangerous>=2.1          # セッション署名
+python-dotenv>=1.0         # 環境変数管理
+
+# バリデーション（FastAPI内包）
+pydantic>=2.4
+pydantic-settings>=2.1     # Settings管理
+
+# 日付処理
+python-dateutil>=2.8

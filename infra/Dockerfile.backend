@@ -1,0 +1,180 @@
+# =============================================================================
+#  infra/Dockerfile.backend
+#  シェアハウス管理基幹システム — FastAPI (uvicorn) バックエンド用 Dockerfile
+#
+#  設計方針:
+#    - python:3.11-slim ベース（軽量・セキュリティパッチ適用済み）
+#    - マルチステージビルド（builder → production）でイメージを最小化
+#    - 非 root ユーザー (appuser:appgroup / UID:GID = 10001:10001) で実行
+#    - SQLite データは /app/data ボリュームにマウント
+#    - ルートファイルシステムは読み取り専用（tmpfs で書き込み領域を限定）
+#    - security_audit.md CRIT-01〜04, HIGH-01〜05 対応
+#
+#  ポート: 8000 (uvicorn)
+#  エントリポイント: infra/scripts/entrypoint.sh
+#
+#  ビルド例:
+#    docker build -f infra/Dockerfile.backend -t sharehouse-backend:latest .
+#
+#  開発時ホットリロード:
+#    docker run --rm -v $(pwd)/src:/app/src:ro -p 8000:8000 \
+#      -e SESSION_SECRET=dev-secret sharehouse-backend:dev
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+#  Stage 1: builder — 依存パッケージを wheel にビルド
+#  キャッシュ最適化: requirements.txt が変わらない限り再ビルドしない
+# -----------------------------------------------------------------------------
+FROM python:3.11-slim AS builder
+
+LABEL stage="builder"
+
+# ビルドに必要なシステムパッケージ（bcrypt コンパイルに gcc が必要）
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        gcc \
+        libffi-dev \
+        libssl-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+# pip を最新化（CVE 対策）
+RUN pip install --upgrade pip setuptools wheel
+
+WORKDIR /build
+
+# 依存パッケージを wheel にビルド
+# ※ requirements.txt を先にコピーしてキャッシュを活用する
+COPY src/backend/requirements.txt ./requirements.txt
+
+# cryptography (Fernet暗号化) も追加でビルド
+RUN pip wheel --no-cache-dir --wheel-dir /build/wheels -r requirements.txt \
+    && pip wheel --no-cache-dir --wheel-dir /build/wheels cryptography>=41.0
+
+
+# -----------------------------------------------------------------------------
+#  Stage 2: production — 実行環境（最小イメージ）
+# -----------------------------------------------------------------------------
+FROM python:3.11-slim AS production
+
+LABEL maintainer="infra-engineer" \
+      description="Sharehouse Management System — FastAPI Backend" \
+      version="2.0.0" \
+      org.opencontainers.image.title="sharehouse-backend" \
+      org.opencontainers.image.description="シェアハウス管理基幹システム バックエンド API"
+
+# ==========  OS レベルのセキュリティ対策  ==========
+# セキュリティパッチの適用
+RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
+        # SQLite WAL モードに必要なランタイムライブラリ
+        libsqlite3-0 \
+        # curl（ヘルスチェック用）
+        curl \
+        # sqlite3 CLI（バックアップスクリプト用）
+        sqlite3 \
+    && rm -rf /var/lib/apt/lists/* \
+    # setuid/setgid ビットの除去（最小権限の原則）
+    && find / -perm /6000 -type f -exec chmod a-s {} \; 2>/dev/null || true
+
+# ==========  非 root ユーザーの作成  ==========
+# GID/UID を明示指定（ホストとの衝突を避けるため 10000 番台を使用）
+RUN groupadd --gid 10001 appgroup \
+    && useradd --uid 10001 --gid appgroup \
+               --no-create-home \
+               --shell /sbin/nologin \
+               --comment "Application Service Account" \
+               appuser
+
+# ==========  ビルドステージからの wheel をインストール  ==========
+COPY --from=builder /build/wheels /tmp/wheels
+COPY src/backend/requirements.txt /tmp/requirements.txt
+
+RUN pip install --no-cache-dir \
+        --no-index \
+        --find-links /tmp/wheels \
+        -r /tmp/requirements.txt \
+    # cryptography (Fernet) もインストール
+    && pip install --no-cache-dir \
+        --no-index \
+        --find-links /tmp/wheels \
+        cryptography 2>/dev/null || pip install --no-cache-dir cryptography \
+    && rm -rf /tmp/wheels /tmp/requirements.txt
+
+# ==========  アプリケーションディレクトリ構造の作成  ==========
+WORKDIR /app
+
+RUN mkdir -p \
+        /app/src/backend/routers/v1 \
+        /app/src/backend/utils \
+        /app/data \
+        /app/logs \
+        /app/backups
+
+# ==========  アプリケーションコードのコピー  ==========
+# src/backend のみコピー（フロントエンドコードは不要）
+COPY src/__init__.py         /app/src/__init__.py
+COPY src/backend/            /app/src/backend/
+
+# ==========  起動スクリプトのコピー  ==========
+COPY infra/scripts/entrypoint.sh /app/entrypoint.sh
+COPY infra/scripts/backup.sh     /app/infra/scripts/backup.sh
+
+RUN chmod +x /app/entrypoint.sh \
+    && chmod +x /app/infra/scripts/backup.sh
+
+# ==========  権限設定（セキュリティ最重要）  ==========
+# オーナーを appuser に設定
+RUN chown -R appuser:appgroup /app
+
+# ディレクトリ別の権限ポリシー
+# - /app/src:      読み取り専用（コード改ざん防止）
+# - /app/data:     読み書き可（SQLite DB ファイル）
+# - /app/logs:     読み書き可（アプリケーションログ）
+# - /app/backups:  読み書き可（DB バックアップ出力先）
+RUN chmod -R 755 /app/src \
+    && chmod 700 /app/data \
+    && chmod 700 /app/logs \
+    && chmod 700 /app/backups \
+    && chmod +x /app/entrypoint.sh
+
+# ==========  Python 最適化設定  ==========
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONFAULTHANDLER=1 \
+    PYTHONPATH=/app
+
+# ==========  アプリケーション環境変数のデフォルト  ==========
+# ⚠️ 機密値（SESSION_SECRET / FIELD_ENCRYPTION_KEY / ADMIN_INITIAL_PASSWORD）
+#   は必ず docker-compose の environment または secrets で上書きすること。
+#   ハードコードは絶対に行わない（security_audit.md CRIT-03 対応）。
+ENV ENV=production \
+    DATABASE_URL=sqlite:////app/data/sharehouse.db \
+    SESSION_TIMEOUT_MINUTES=30 \
+    PORT=8000 \
+    HOST=0.0.0.0 \
+    WORKERS=1 \
+    LOG_LEVEL=info \
+    # Next.js フロントエンドからの CORS を許可（Nginx 経由でアクセスされる場合も含む）
+    ALLOWED_ORIGINS=http://localhost:3000,http://frontend:3000
+
+# ==========  ポート  ==========
+EXPOSE 8000
+
+# ==========  ヘルスチェック  ==========
+# 起動後 40 秒待機し、30 秒ごとに /health エンドポイントを確認。
+# 連続 3 回失敗でコンテナを unhealthy に設定。
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -fs http://localhost:8000/health || exit 1
+
+# ==========  非 root ユーザーに切り替え  ==========
+USER appuser
+
+# ==========  起動コマンド  ==========
+# entrypoint.sh で DB 権限設定 → アプリ起動の順で実行
+ENTRYPOINT ["/app/entrypoint.sh"]
+CMD ["uvicorn", "src.backend.main:app", \
+     "--host", "0.0.0.0", \
+     "--port", "8000", \
+     "--workers", "1", \
+     "--log-level", "info", \
+     "--no-access-log"]

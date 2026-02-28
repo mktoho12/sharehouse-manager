@@ -1,0 +1,564 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   家賃管理画面 — シェアハウス管理システム
+   GET /rent  /  GET /rent/{year}/{month}
+   テンプレートデータ:
+     year            : 対象年
+     month           : 対象月
+     billings        : 請求一覧 (billing_id, tenant_name, room_number,
+                        property_name, billing_amount, paid_amount,
+                        remaining, status, due_date, is_overdue,
+                        overdue_days, is_prorated, payments)
+     summary         : (total_billing, total_paid, paid_count, unpaid_count)
+     properties      : 絞り込み用物件リスト
+     selected_prop   : 選択中の物件ID
+     status_filter   : unpaid / partial / paid / all
+     prev_month      : {year, month}
+     next_month      : {year, month}
+   ==================================================================== #}
+
+{% block title %}家賃管理 {{ year }}年{{ month }}月 | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-cash-coin me-2 text-success"></i>家賃管理</h1>
+    <p class="page-subtitle mb-0">月次家賃の入金確認・管理</p>
+  </div>
+  {# 月次家賃請求生成 #}
+  <form method="POST" action="/rent/generate"
+        onsubmit="return confirm('{{ year }}年{{ month }}月の家賃請求を生成します。よろしいですか？')">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="year"  value="{{ year }}">
+    <input type="hidden" name="month" value="{{ month }}">
+    <button type="submit" class="btn btn-success">
+      <i class="bi bi-plus-square me-1"></i>{{ year }}年{{ month }}月 請求生成
+    </button>
+  </form>
+</div>
+
+{# ---- 月ナビゲーション ---- #}
+<div class="card mb-3">
+  <div class="card-body py-2">
+    <div class="d-flex justify-content-between align-items-center flex-wrap gap-2">
+
+      {# 前月ボタン #}
+      <a href="/rent/{{ prev_month.year }}/{{ prev_month.month }}"
+         class="btn btn-outline-secondary btn-sm">
+        <i class="bi bi-chevron-left me-1"></i>
+        {{ prev_month.year }}年{{ prev_month.month }}月
+      </a>
+
+      {# 現在月 #}
+      <div class="month-nav">
+        <h2 class="month-title fw-bold text-primary mb-0">
+          {{ year }}年{{ month }}月
+        </h2>
+      </div>
+
+      {# 次月ボタン #}
+      <a href="/rent/{{ next_month.year }}/{{ next_month.month }}"
+         class="btn btn-outline-secondary btn-sm">
+        {{ next_month.year }}年{{ next_month.month }}月
+        <i class="bi bi-chevron-right ms-1"></i>
+      </a>
+
+    </div>
+  </div>
+</div>
+
+{# ---- サマリーカード ---- #}
+<div class="row g-3 mb-3">
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card kpi-info text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">請求合計</div>
+        <div class="fw-bold fs-5 no-wrap">
+          ¥{{ "{:,.0f}".format(summary.total_billing | default(0)) }}
+        </div>
+        <small class="text-muted">{{ (billings|length) if billings else 0 }}件</small>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card kpi-success text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">入金済み</div>
+        <div class="fw-bold fs-5 text-success no-wrap">
+          ¥{{ "{:,.0f}".format(summary.total_paid | default(0)) }}
+        </div>
+        <small class="text-muted">{{ summary.paid_count | default(0) }}件</small>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card {% if summary.unpaid_count > 0 %}kpi-danger{% endif %} text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">未入金</div>
+        <div class="fw-bold fs-5 {% if summary.unpaid_count > 0 %}text-danger{% else %}text-muted{% endif %} no-wrap">
+          ¥{{ "{:,.0f}".format((summary.total_billing | default(0)) - (summary.total_paid | default(0))) }}
+        </div>
+        <small class="text-muted">{{ summary.unpaid_count | default(0) }}件</small>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">入金率</div>
+        {% if summary.total_billing and summary.total_billing > 0 %}
+        {% set paid_rate = (summary.total_paid / summary.total_billing * 100) | round(1) %}
+        <div class="fw-bold fs-5 {% if paid_rate == 100 %}text-success{% elif paid_rate >= 70 %}text-warning{% else %}text-danger{% endif %}">
+          {{ paid_rate }}%
+        </div>
+        {% else %}
+        <div class="fw-bold fs-5 text-muted">―</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ---- フィルターバー ---- #}
+<div class="filter-bar mb-3">
+  <form method="GET" action="/rent/{{ year }}/{{ month }}" class="row g-2 align-items-end">
+
+    {# 入金ステータスフィルター #}
+    <div class="col-12 col-md-auto">
+      <div class="btn-group btn-group-sm" role="group" aria-label="ステータスフィルター">
+        {% for val, label in [('all','全件'),('unpaid','未入金'),('partial','一部入金'),('paid','入金済')] %}
+        <a href="/rent/{{ year }}/{{ month }}?status={{ val }}{% if selected_prop %}&property_id={{ selected_prop }}{% endif %}"
+           class="btn {% if status_filter == val or (not status_filter and val == 'all') %}btn-primary{% else %}btn-outline-secondary{% endif %}">
+          {{ label }}
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+
+    {# 物件フィルター #}
+    <div class="col-12 col-md-auto">
+      <select name="property_id" class="form-select form-select-sm"
+              onchange="this.form.submit()" style="min-width:150px;">
+        <option value="">すべての物件</option>
+        {% for p in properties | default([]) %}
+        <option value="{{ p.id }}"
+                {% if selected_prop and selected_prop == p.id %}selected{% endif %}>
+          {{ p.name }}
+        </option>
+        {% endfor %}
+      </select>
+      <input type="hidden" name="status" value="{{ status_filter | default('all') }}">
+    </div>
+
+  </form>
+</div>
+
+{# ---- 請求一覧テーブル ---- #}
+{% if billings %}
+<div class="card">
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" aria-label="{{ year }}年{{ month }}月 家賃請求一覧">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">住人</th>
+            <th scope="col">物件・部屋</th>
+            <th scope="col" class="text-end">請求額</th>
+            <th scope="col" class="text-end">入金額</th>
+            <th scope="col" class="text-end d-none d-md-table-cell">残額</th>
+            <th scope="col">支払期限</th>
+            <th scope="col">ステータス</th>
+            <th scope="col" class="text-center" style="width:80px;">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for b in billings %}
+          <tr class="{% if b.is_overdue and b.status != 'paid' %}table-danger table-overdue-2m{% endif %}"
+              id="billing-row-{{ b.billing_id }}">
+
+            {# 住人名（個人情報 — Jinja2 autoescape で XSS 対策済み）#}
+            <td>
+              <div class="fw-semibold small">{{ b.tenant_name }}</div>
+            </td>
+
+            {# 物件・部屋 #}
+            <td>
+              <div class="small text-truncate" style="max-width:100px;">{{ b.property_name }}</div>
+              <div class="text-xxs text-muted">{{ b.room_number }}号室</div>
+            </td>
+
+            {# 請求額 #}
+            <td class="amount-cell">
+              ¥{{ "{:,.0f}".format(b.billing_amount) }}
+              {% if b.is_prorated %}
+              <br><span class="badge bg-info text-dark text-xxs">日割</span>
+              {% endif %}
+            </td>
+
+            {# 入金額 #}
+            <td class="amount-cell text-success fw-semibold">
+              {% if b.paid_amount > 0 %}
+              ¥{{ "{:,.0f}".format(b.paid_amount) }}
+              {% else %}
+              <span class="text-muted">―</span>
+              {% endif %}
+            </td>
+
+            {# 残額 #}
+            <td class="amount-cell d-none d-md-table-cell {% if b.remaining > 0 %}text-danger{% else %}text-muted{% endif %}">
+              {% if b.remaining > 0 %}
+              ¥{{ "{:,.0f}".format(b.remaining) }}
+              {% else %}
+              <span class="text-muted">―</span>
+              {% endif %}
+            </td>
+
+            {# 支払期限 #}
+            <td class="small no-wrap">
+              {% if b.due_date %}
+              <span class="{% if b.is_overdue and b.status != 'paid' %}text-danger fw-bold{% endif %}">
+                {{ b.due_date.strftime('%m/%d') if b.due_date is not string else b.due_date }}
+              </span>
+              {% if b.is_overdue and b.status != 'paid' %}
+              <br><span class="text-xxs text-danger">{{ b.overdue_days }}日超過</span>
+              {% endif %}
+              {% else %}
+              ―
+              {% endif %}
+            </td>
+
+            {# ステータス #}
+            <td>
+              {% if b.status == 'paid' %}
+              <span class="badge badge-paid">
+                <i class="bi bi-check-circle me-1"></i>入金済
+              </span>
+              {% elif b.status == 'partial' %}
+              <span class="badge badge-partial">
+                <i class="bi bi-dash-circle me-1"></i>一部
+              </span>
+              {% else %}
+              <span class="badge badge-unpaid">
+                <i class="bi bi-x-circle me-1"></i>未入金
+              </span>
+              {% endif %}
+
+              {# 入金履歴（複数回入金時） #}
+              {% if b.payments and b.payments|length > 1 %}
+              <div class="text-xxs text-muted mt-1">{{ b.payments|length }}回入金</div>
+              {% endif %}
+            </td>
+
+            {# 操作 #}
+            <td class="text-center">
+              {% if b.status != 'paid' %}
+              <button type="button"
+                      class="btn btn-success btn-sm py-0 px-2"
+                      data-bs-toggle="modal"
+                      data-bs-target="#paymentModal"
+                      data-billing-id="{{ b.billing_id }}"
+                      data-tenant-name="{{ b.tenant_name | e }}"
+                      data-room="{{ b.room_number }}"
+                      data-remaining="{{ b.remaining }}"
+                      data-year="{{ year }}"
+                      data-month="{{ month }}"
+                      title="入金を登録する">
+                <i class="bi bi-cash-stack"></i>
+              </button>
+              {% endif %}
+              {% if b.payments %}
+              <button type="button"
+                      class="btn btn-outline-secondary btn-sm py-0 px-2 ms-1"
+                      data-bs-toggle="collapse"
+                      data-bs-target="#payments-{{ b.billing_id }}"
+                      title="入金履歴"
+                      aria-expanded="false">
+                <i class="bi bi-clock-history"></i>
+              </button>
+              {% endif %}
+            </td>
+
+          </tr>
+
+          {# 入金履歴（折りたたみ） #}
+          {% if b.payments %}
+          <tr class="collapse" id="payments-{{ b.billing_id }}">
+            <td colspan="8" class="p-0">
+              <div class="bg-light border-start border-4 border-success px-3 py-2">
+                <p class="fw-semibold small mb-1 text-muted">入金履歴</p>
+                <table class="table table-sm mb-0" aria-label="入金履歴">
+                  <thead>
+                    <tr class="text-xxs text-muted">
+                      <th>入金日</th>
+                      <th class="text-end">入金額</th>
+                      <th>支払方法</th>
+                      <th class="d-none d-md-table-cell">振込名義</th>
+                      <th class="d-none d-md-table-cell">メモ</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for pay in b.payments %}
+                    <tr class="{% if pay.is_cancelled | default(false) %}text-decoration-line-through text-muted{% endif %}">
+                      <td class="small">
+                        {{ pay.payment_date.strftime('%Y/%m/%d') if pay.payment_date is not string else pay.payment_date }}
+                      </td>
+                      <td class="small amount-cell text-success">
+                        ¥{{ "{:,.0f}".format(pay.amount) }}
+                      </td>
+                      <td class="small">
+                        {% if pay.payment_method == 'transfer' %}振込
+                        {% elif pay.payment_method == 'cash' %}現金
+                        {% else %}その他{% endif %}
+                      </td>
+                      <td class="small d-none d-md-table-cell">{{ pay.transfer_name | default('―') }}</td>
+                      <td class="small d-none d-md-table-cell text-muted">{{ pay.memo | default('') }}</td>
+                      <td>
+                        {% if not pay.is_cancelled | default(false) %}
+                        <form method="POST" action="/rent/payments/{{ pay.id }}/cancel"
+                              onsubmit="return confirm('この入金記録を取り消しますか？\n入金日: {{ pay.payment_date }}\n金額: ¥{{ "{:,.0f}".format(pay.amount) }}')">
+                          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                          <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-1 text-xxs">
+                            <i class="bi bi-x"></i>取消
+                          </button>
+                        </form>
+                        {% else %}
+                        <span class="badge bg-secondary text-xxs">取消済</span>
+                        {% endif %}
+                      </td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </td>
+          </tr>
+          {% endif %}
+
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+{% else %}
+{# 請求がない場合 #}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-calendar-x fs-1 text-muted mb-3 d-block opacity-50"></i>
+    {% if status_filter and status_filter != 'all' %}
+    <h5 class="text-muted mb-2">該当する請求がありません</h5>
+    <a href="/rent/{{ year }}/{{ month }}" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-x-circle me-1"></i>フィルターを解除
+    </a>
+    {% else %}
+    <h5 class="text-muted mb-2">{{ year }}年{{ month }}月の家賃請求がありません</h5>
+    <p class="text-muted small mb-3">
+      「{{ year }}年{{ month }}月 請求生成」ボタンを押して請求レコードを作成してください。
+    </p>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{# ==================================================================
+   入金登録モーダル
+   ================================================================== #}
+<div class="modal fade payment-modal" id="paymentModal" tabindex="-1"
+     aria-labelledby="paymentModalLabel" aria-hidden="true"
+     data-bs-backdrop="static">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content shadow">
+
+      <div class="modal-header">
+        <h5 class="modal-title fw-bold" id="paymentModalLabel">
+          <i class="bi bi-cash-coin me-2"></i>入金登録
+        </h5>
+        <button type="button" class="btn-close btn-close-white"
+                data-bs-dismiss="modal" aria-label="閉じる"></button>
+      </div>
+
+      <form method="POST" id="paymentForm" action="" novalidate>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+
+        <div class="modal-body">
+
+          {# 対象情報表示 #}
+          <div class="alert alert-info py-2 small mb-3">
+            <i class="bi bi-person me-1"></i>
+            <span id="modalTenantName" class="fw-semibold"></span> /
+            <span id="modalRoomNumber"></span>号室
+            &bull; 残額: <strong id="modalRemaining" class="text-danger"></strong>
+          </div>
+
+          {# 入金日 #}
+          <div class="mb-3">
+            <label for="payment_date" class="form-label">
+              入金日 <span class="required-mark">*</span>
+            </label>
+            <input type="date" id="payment_date" name="payment_date"
+                   class="form-control" required
+                   value="{{ today }}"
+                   max="{{ today }}">
+            <div class="invalid-feedback">入金日は必須です。</div>
+          </div>
+
+          {# 入金額 #}
+          <div class="mb-3">
+            <label for="payment_amount" class="form-label">
+              入金額（円） <span class="required-mark">*</span>
+            </label>
+            <div class="input-group">
+              <span class="input-group-text">¥</span>
+              <input type="number" id="payment_amount" name="amount"
+                     class="form-control" required
+                     min="1" step="1" placeholder="例: 55000">
+            </div>
+            <div class="invalid-feedback">入金額を入力してください（1円以上）。</div>
+          </div>
+
+          {# 支払方法 #}
+          <div class="mb-3">
+            <label for="payment_method" class="form-label">
+              支払方法 <span class="required-mark">*</span>
+            </label>
+            <select id="payment_method" name="payment_method" class="form-select" required>
+              <option value="">— 選択してください —</option>
+              <option value="transfer">銀行振込</option>
+              <option value="cash">現金</option>
+              <option value="other">その他</option>
+            </select>
+            <div class="invalid-feedback">支払方法を選択してください。</div>
+          </div>
+
+          {# 振込名義（振込時のみ表示） #}
+          <div class="mb-3" id="transferNameGroup" style="display:none;">
+            <label for="transfer_name" class="form-label">振込名義</label>
+            <input type="text" id="transfer_name" name="transfer_name"
+                   class="form-control" placeholder="例: ヤマダ タロウ"
+                   maxlength="100" autocomplete="off">
+          </div>
+
+          {# メモ #}
+          <div class="mb-0">
+            <label for="payment_memo" class="form-label">メモ</label>
+            <textarea id="payment_memo" name="memo" class="form-control"
+                      rows="2" placeholder="備考があれば入力" maxlength="500"></textarea>
+          </div>
+
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">
+            <i class="bi bi-x-circle me-1"></i>キャンセル
+          </button>
+          <button type="submit" class="btn btn-success" id="paymentSubmitBtn">
+            <i class="bi bi-check-circle me-1"></i>入金を登録する
+          </button>
+        </div>
+
+      </form>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+  'use strict';
+
+  // ============================================================
+  // 入金登録モーダル
+  // ============================================================
+  const paymentModal  = document.getElementById('paymentModal');
+  const paymentForm   = document.getElementById('paymentForm');
+  const methodSelect  = document.getElementById('payment_method');
+  const transferGroup = document.getElementById('transferNameGroup');
+  const amountInput   = document.getElementById('payment_amount');
+
+  if (!paymentModal) return;
+
+  // モーダル表示時のデータ設定
+  paymentModal.addEventListener('show.bs.modal', function (event) {
+    const btn = event.relatedTarget;
+    if (!btn) return;
+
+    const billingId   = btn.getAttribute('data-billing-id');
+    const tenantName  = btn.getAttribute('data-tenant-name'); // e でエスケープ済み
+    const roomNumber  = btn.getAttribute('data-room');
+    const remaining   = parseFloat(btn.getAttribute('data-remaining')) || 0;
+    const year        = btn.getAttribute('data-year');
+    const month       = btn.getAttribute('data-month');
+
+    // フォームの action を設定
+    paymentForm.action = '/rent/billings/' + billingId + '/payments';
+
+    // 表示テキスト（textContent で XSS 対策）
+    document.getElementById('modalTenantName').textContent = tenantName;
+    document.getElementById('modalRoomNumber').textContent = roomNumber;
+    document.getElementById('modalRemaining').textContent =
+      '¥' + new Intl.NumberFormat('ja-JP').format(remaining);
+
+    // 残額をデフォルト入力
+    if (amountInput) {
+      amountInput.value = Math.round(remaining) > 0 ? Math.round(remaining) : '';
+    }
+
+    // フォームリセット（前回入力をクリア）
+    methodSelect.value = '';
+    document.getElementById('transfer_name').value = '';
+    document.getElementById('payment_memo').value = '';
+    if (transferGroup) transferGroup.style.display = 'none';
+  });
+
+  // 支払方法変更で振込名義フィールドの表示切替
+  if (methodSelect) {
+    methodSelect.addEventListener('change', function () {
+      if (this.value === 'transfer') {
+        transferGroup.style.display = '';
+        document.getElementById('transfer_name').required = false;
+      } else {
+        transferGroup.style.display = 'none';
+        document.getElementById('transfer_name').required = false;
+      }
+    });
+  }
+
+  // フォームバリデーション
+  if (paymentForm) {
+    paymentForm.addEventListener('submit', function (event) {
+      if (!paymentForm.checkValidity()) {
+        event.preventDefault();
+        event.stopPropagation();
+        paymentForm.classList.add('was-validated');
+        return;
+      }
+
+      const amount = parseFloat(amountInput.value);
+      if (isNaN(amount) || amount <= 0) {
+        event.preventDefault();
+        amountInput.classList.add('is-invalid');
+        return;
+      }
+
+      // 二重送信防止
+      const submitBtn = document.getElementById('paymentSubmitBtn');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.classList.add('btn-loading');
+        submitBtn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i>登録中...';
+      }
+
+      paymentForm.classList.add('was-validated');
+    });
+  }
+
+})();
+</script>
+{% endblock %}

@@ -1,0 +1,197 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   監査ログ — シェアハウス管理システム
+   GET /system/audit-log
+   テンプレートデータ:
+     logs          : 監査ログ一覧 (AuditLog オブジェクト)
+     total         : 総件数
+     page          : 現在ページ
+     per_page      : 1ページあたり件数
+     total_pages   : 総ページ数
+     entity_type   : フィルター: エンティティ種別
+     action_type   : フィルター: 操作種別
+     from_date     : フィルター: 開始日
+     to_date       : フィルター: 終了日
+     action_types  : 操作種別リスト
+     entity_types  : エンティティ種別リスト
+   ==================================================================== #}
+
+{% block title %}監査ログ | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-journal-text me-2 text-primary"></i>監査ログ</h1>
+    <p class="page-subtitle mb-0">
+      {{ total }} 件のログ（{{ page }} / {{ total_pages }} ページ）
+    </p>
+  </div>
+  <a href="/system/settings" class="btn btn-outline-secondary btn-sm">
+    <i class="bi bi-arrow-left me-1"></i>設定に戻る
+  </a>
+</div>
+
+{# ---- フィルターバー ---- #}
+<div class="filter-bar mb-3">
+  <form method="GET" action="/system/audit-log" class="row g-2 align-items-end">
+
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">操作種別</label>
+      <select name="action_type" class="form-select form-select-sm" style="min-width: 120px;">
+        <option value="">すべて</option>
+        {% for at in action_types %}
+        <option value="{{ at }}" {% if action_type == at %}selected{% endif %}>{{ at }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">エンティティ</label>
+      <select name="entity_type" class="form-select form-select-sm" style="min-width: 140px;">
+        <option value="">すべて</option>
+        {% for et in entity_types %}
+        <option value="{{ et }}" {% if entity_type == et %}selected{% endif %}>{{ et }}</option>
+        {% endfor %}
+      </select>
+    </div>
+
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">期間（From）</label>
+      <input type="date" name="from_date" class="form-control form-control-sm"
+             value="{{ from_date | default('') }}">
+    </div>
+
+    <div class="col-auto">
+      <label class="form-label small fw-semibold mb-1">期間（To）</label>
+      <input type="date" name="to_date" class="form-control form-control-sm"
+             value="{{ to_date | default('') }}">
+    </div>
+
+    <div class="col-auto">
+      <button type="submit" class="btn btn-outline-primary btn-sm">
+        <i class="bi bi-funnel me-1"></i>絞り込み
+      </button>
+      <a href="/system/audit-log" class="btn btn-outline-secondary btn-sm ms-1">リセット</a>
+    </div>
+
+  </form>
+</div>
+
+{# ---- ログテーブル ---- #}
+{% if logs %}
+<div class="card">
+  <div class="card-body p-0">
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" aria-label="監査ログ">
+        <thead class="table-light">
+          <tr>
+            <th scope="col" style="width: 160px;">日時</th>
+            <th scope="col">操作</th>
+            <th scope="col">エンティティ</th>
+            <th scope="col" class="d-none d-md-table-cell">ID</th>
+            <th scope="col" class="d-none d-lg-table-cell">IP アドレス</th>
+            <th scope="col" class="d-none d-xl-table-cell">変更内容</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for log in logs %}
+          <tr>
+            <td class="small no-wrap">
+              {{ log.created_at.strftime('%Y/%m/%d %H:%M:%S') if log.created_at is not string else log.created_at }}
+            </td>
+            <td>
+              {% if log.action_type == 'create' %}
+              <span class="badge bg-success">create</span>
+              {% elif log.action_type == 'update' %}
+              <span class="badge bg-primary">update</span>
+              {% elif log.action_type == 'delete' %}
+              <span class="badge bg-danger">delete</span>
+              {% elif log.action_type == 'login' %}
+              <span class="badge bg-info text-dark">login</span>
+              {% elif log.action_type == 'logout' %}
+              <span class="badge bg-secondary">logout</span>
+              {% elif log.action_type == 'view' %}
+              <span class="badge bg-light text-dark border">view</span>
+              {% elif log.action_type == 'export' %}
+              <span class="badge bg-warning text-dark">export</span>
+              {% else %}
+              <span class="badge bg-secondary">{{ log.action_type }}</span>
+              {% endif %}
+            </td>
+            <td class="small">{{ log.entity_type }}</td>
+            <td class="small d-none d-md-table-cell">{{ log.entity_id | default('—') }}</td>
+            <td class="small d-none d-lg-table-cell text-muted">{{ log.ip_address | default('—') }}</td>
+            <td class="small d-none d-xl-table-cell text-muted text-truncate" style="max-width: 250px;"
+                title="{{ log.new_values | default('') }}">
+              {% if log.new_values %}
+              {{ log.new_values[:100] }}{% if log.new_values|length > 100 %}...{% endif %}
+              {% else %}
+              —
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {# ページネーション #}
+  {% if total_pages > 1 %}
+  <div class="card-footer bg-white border-top d-flex justify-content-between align-items-center">
+    <small class="text-muted">
+      {{ (page - 1) * per_page + 1 }}〜{{ [page * per_page, total]|min }}件 / {{ total }}件
+    </small>
+    <nav aria-label="ページナビゲーション">
+      <ul class="pagination pagination-sm mb-0">
+        <li class="page-item {% if page <= 1 %}disabled{% endif %}">
+          <a class="page-link"
+             href="?page={{ page - 1 }}&action_type={{ action_type | default('') }}&entity_type={{ entity_type | default('') }}&from_date={{ from_date | default('') }}&to_date={{ to_date | default('') }}"
+             aria-label="前ページ">
+            <i class="bi bi-chevron-left"></i>
+          </a>
+        </li>
+        {% for p in range(1, total_pages + 1) %}
+        {% if p == 1 or p == total_pages or (p >= page - 2 and p <= page + 2) %}
+        <li class="page-item {% if p == page %}active{% endif %}">
+          <a class="page-link"
+             href="?page={{ p }}&action_type={{ action_type | default('') }}&entity_type={{ entity_type | default('') }}&from_date={{ from_date | default('') }}&to_date={{ to_date | default('') }}">
+            {{ p }}
+          </a>
+        </li>
+        {% elif p == 2 or p == total_pages - 1 %}
+        <li class="page-item disabled"><span class="page-link">...</span></li>
+        {% endif %}
+        {% endfor %}
+        <li class="page-item {% if page >= total_pages %}disabled{% endif %}">
+          <a class="page-link"
+             href="?page={{ page + 1 }}&action_type={{ action_type | default('') }}&entity_type={{ entity_type | default('') }}&from_date={{ from_date | default('') }}&to_date={{ to_date | default('') }}"
+             aria-label="次ページ">
+            <i class="bi bi-chevron-right"></i>
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </div>
+  {% endif %}
+
+</div>
+
+{% else %}
+<div class="card">
+  <div class="card-body text-center py-5">
+    <i class="bi bi-journal-x fs-1 text-muted mb-3 d-block opacity-50"></i>
+    <h5 class="text-muted mb-2">該当する監査ログがありません</h5>
+    {% if action_type or entity_type or from_date or to_date %}
+    <a href="/system/audit-log" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-x-circle me-1"></i>フィルターをリセット
+    </a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+{% endblock %}

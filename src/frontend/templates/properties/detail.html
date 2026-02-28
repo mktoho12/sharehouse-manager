@@ -1,0 +1,252 @@
+{% extends "base.html" %}
+
+{# ====================================================================
+   物件詳細 — シェアハウス管理システム
+   GET /properties/{id}
+   テンプレートデータ:
+     property             : 物件オブジェクト
+     rooms                : 部屋リスト [{room, current_tenant, current_lease}]
+     occupancy_rate       : 稼働率
+     current_month_income : 当月収入
+     ytd_income           : 年度累計収入
+     ytd_expense          : 年度累計経費
+     current_book_value   : 現在帳簿価額（購入物件のみ）
+     recent_expenses      : 直近経費リスト
+     depreciation_schedule: 減価償却スケジュール
+     today                : 今日の日付
+   ==================================================================== #}
+
+{% block title %}{{ property.name }} | 物件詳細 | シェアハウス管理{% endblock %}
+
+{% block content %}
+
+{# ---- ページヘッダー ---- #}
+<div class="page-header">
+  <div>
+    <h1>
+      <i class="bi bi-building me-2 text-primary"></i>{{ property.name }}
+    </h1>
+    <p class="page-subtitle mb-0">
+      <i class="bi bi-geo-alt me-1"></i>{{ property.address }}
+      <span class="badge ms-2 {% if property.property_type == 'owned' %}badge-owned{% else %}badge-leased{% endif %}">
+        {% if property.property_type == 'owned' %}購入物件{% else %}賃貸転貸{% endif %}
+      </span>
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="/properties/{{ property.id }}/edit" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-pencil me-1"></i>編集
+    </a>
+    <a href="/properties" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i>物件一覧
+    </a>
+  </div>
+</div>
+
+{# ---- KPI カード ---- #}
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card kpi-info text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">稼働率</div>
+        <div class="fw-bold fs-5 {% if occupancy_rate >= 80 %}text-success{% elif occupancy_rate >= 50 %}text-warning{% else %}text-danger{% endif %}">
+          {{ "%.1f"|format(occupancy_rate) }}%
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card kpi-success text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">当月収入</div>
+        <div class="fw-bold fs-5 text-success no-wrap">
+          ¥{{ "{:,.0f}".format(current_month_income | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">年度累計収入</div>
+        <div class="fw-bold fs-5 no-wrap">
+          ¥{{ "{:,.0f}".format(ytd_income | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="card kpi-card text-center py-2">
+      <div class="card-body py-2">
+        <div class="kpi-label">年度累計経費</div>
+        <div class="fw-bold fs-5 text-danger no-wrap">
+          ¥{{ "{:,.0f}".format(ytd_expense | default(0)) }}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ---- 物件基本情報 ---- #}
+<div class="row g-3 mb-4">
+  <div class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header">
+        <span class="card-title"><i class="bi bi-info-circle text-primary me-2"></i>物件情報</span>
+      </div>
+      <div class="card-body">
+        <dl class="row mb-0">
+          <dt class="col-sm-5 text-muted small">構造</dt>
+          <dd class="col-sm-7">{{ property.structure | default('未設定') }}</dd>
+          <dt class="col-sm-5 text-muted small">建築年</dt>
+          <dd class="col-sm-7">{{ property.built_year | default('未設定') }}年</dd>
+          <dt class="col-sm-5 text-muted small">延床面積</dt>
+          <dd class="col-sm-7">{% if property.total_floor_area %}{{ property.total_floor_area }} m²{% else %}未設定{% endif %}</dd>
+          {% if property.property_type == 'owned' %}
+          <dt class="col-sm-5 text-muted small">取得価格</dt>
+          <dd class="col-sm-7">¥{{ "{:,.0f}".format(property.purchase_price | default(0)) }}</dd>
+          <dt class="col-sm-5 text-muted small">取得日</dt>
+          <dd class="col-sm-7">{{ property.purchase_date | default('未設定') }}</dd>
+          <dt class="col-sm-5 text-muted small">耐用年数</dt>
+          <dd class="col-sm-7">{{ property.useful_life_years | default('未設定') }}年</dd>
+          {% if current_book_value is not none %}
+          <dt class="col-sm-5 text-muted small">帳簿価額（現在）</dt>
+          <dd class="col-sm-7 fw-bold text-primary">¥{{ "{:,.0f}".format(current_book_value) }}</dd>
+          {% endif %}
+          {% elif property.property_type == 'leased' %}
+          <dt class="col-sm-5 text-muted small">月額支払家賃</dt>
+          <dd class="col-sm-7">¥{{ "{:,.0f}".format(property.monthly_rent_cost | default(0)) }}</dd>
+          <dt class="col-sm-5 text-muted small">賃貸借期間</dt>
+          <dd class="col-sm-7">{{ property.lease_start_date | default('—') }} 〜 {{ property.lease_end_date | default('—') }}</dd>
+          {% endif %}
+          {% if property.fixed_asset_tax_annual %}
+          <dt class="col-sm-5 text-muted small">固定資産税（年額）</dt>
+          <dd class="col-sm-7">¥{{ "{:,.0f}".format(property.fixed_asset_tax_annual) }}</dd>
+          {% endif %}
+        </dl>
+        {% if property.memo %}
+        <div class="mt-2 pt-2 border-top">
+          <small class="text-muted"><i class="bi bi-sticky me-1"></i>メモ:</small>
+          <p class="small mb-0">{{ property.memo }}</p>
+        </div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+
+  {# ---- 直近経費 ---- #}
+  <div class="col-lg-6">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span class="card-title"><i class="bi bi-receipt text-warning me-2"></i>直近の経費</span>
+        <a href="/finance/expenses?property_id={{ property.id }}" class="btn btn-outline-secondary btn-sm">
+          全件 <i class="bi bi-arrow-right ms-1"></i>
+        </a>
+      </div>
+      <div class="card-body p-0">
+        {% if recent_expenses %}
+        <div class="table-responsive">
+          <table class="table table-sm table-hover mb-0">
+            <tbody>
+              {% for exp in recent_expenses %}
+              <tr>
+                <td class="small">{{ exp.expense_date }}</td>
+                <td class="small">{{ exp.category }}</td>
+                <td class="small amount-cell">¥{{ "{:,.0f}".format(exp.amount) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="text-center py-4 text-muted small">経費データなし</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+{# ---- 部屋一覧 ---- #}
+<div class="card mb-4">
+  <div class="card-header d-flex justify-content-between align-items-center">
+    <span class="card-title">
+      <i class="bi bi-door-closed text-primary me-2"></i>部屋一覧（{{ rooms | length }}室）
+    </span>
+    <a href="/properties/{{ property.id }}/rooms/new" class="btn btn-primary btn-sm">
+      <i class="bi bi-plus-circle me-1"></i>部屋を追加
+    </a>
+  </div>
+  <div class="card-body p-0">
+    {% if rooms %}
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0" aria-label="部屋一覧">
+        <thead class="table-light">
+          <tr>
+            <th scope="col">部屋番号</th>
+            <th scope="col" class="d-none d-md-table-cell">面積</th>
+            <th scope="col" class="text-end">標準家賃</th>
+            <th scope="col">ステータス</th>
+            <th scope="col">入居者</th>
+            <th scope="col" class="text-center" style="width: 100px;">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for rd in rooms %}
+          <tr>
+            <td class="fw-semibold">
+              <a href="/rooms/{{ rd.room.id }}" class="text-decoration-none">
+                {{ rd.room.room_number }}号室
+              </a>
+              {% if rd.room.room_name %}
+              <div class="text-xxs text-muted">{{ rd.room.room_name }}</div>
+              {% endif %}
+            </td>
+            <td class="d-none d-md-table-cell small">
+              {% if rd.room.floor_area %}{{ rd.room.floor_area }} m²{% else %}—{% endif %}
+            </td>
+            <td class="amount-cell">¥{{ "{:,.0f}".format(rd.room.standard_rent) }}</td>
+            <td>
+              {% if rd.room.status == 'occupied' %}
+              <span class="badge bg-success"><i class="bi bi-person-check me-1"></i>入居中</span>
+              {% elif rd.room.status == 'vacant' %}
+              <span class="badge bg-secondary"><i class="bi bi-door-open me-1"></i>空室</span>
+              {% elif rd.room.status == 'maintenance' %}
+              <span class="badge bg-warning text-dark"><i class="bi bi-tools me-1"></i>メンテナンス</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if rd.current_tenant %}
+              <a href="/tenants/{{ rd.current_tenant.id }}" class="text-decoration-none small">
+                {{ rd.current_tenant.full_name }}
+              </a>
+              {% else %}
+              <span class="text-muted small">—</span>
+              {% endif %}
+            </td>
+            <td class="text-center">
+              <div class="d-flex gap-1 justify-content-center">
+                <a href="/rooms/{{ rd.room.id }}" class="btn btn-outline-primary btn-sm py-0 px-2" title="詳細">
+                  <i class="bi bi-eye"></i>
+                </a>
+                <a href="/rooms/{{ rd.room.id }}/edit" class="btn btn-outline-secondary btn-sm py-0 px-2" title="編集">
+                  <i class="bi bi-pencil"></i>
+                </a>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="text-center py-4">
+      <p class="text-muted small mb-2">部屋がまだ登録されていません</p>
+      <a href="/properties/{{ property.id }}/rooms/new" class="btn btn-outline-primary btn-sm">
+        <i class="bi bi-plus-circle me-1"></i>部屋を追加する
+      </a>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+{% endblock %}
